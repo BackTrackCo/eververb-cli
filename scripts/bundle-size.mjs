@@ -6,7 +6,7 @@
 //
 //   pnpm run size            # human-readable report
 //   pnpm run size -- --json  # the same numbers as JSON, to diff two builds
-import { execFileSync } from 'node:child_process';
+import { execSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +21,8 @@ if (!existsSync(join(ROOT, 'dist', 'index.js')) || !existsSync(META_DIR)) {
 }
 
 const packed = JSON.parse(
-  execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+  // One fixed command run through the shell, so Windows finds `npm.cmd`.
+  execSync('npm pack --dry-run --json --ignore-scripts', {
     cwd: ROOT,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],

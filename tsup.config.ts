@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { defineConfig, type Options } from 'tsup';
 import {
   MOD_FILES,
@@ -100,7 +100,9 @@ function dropUnreachableChunks(): NonNullable<Options['esbuildPlugins']>[number]
             .flatMap((out) => [out, `${out}.map`]),
         );
         for (const out of dropped) delete outputs[out];
-        const kept = outputFiles.filter((file) => !dropped.has(relative(cwd, file.path)));
+        // Metafile keys always use `/`; compare absolute paths so Windows matches too.
+        const droppedFiles = new Set([...dropped].map((out) => resolve(cwd, out)));
+        const kept = outputFiles.filter((file) => !droppedFiles.has(resolve(file.path)));
         outputFiles.splice(0, outputFiles.length, ...kept);
       });
     },
@@ -142,8 +144,9 @@ export default defineConfig([
     splitting: true,
     // Maps are built for local debugging (`node --enable-source-maps`) but not
     // published: package.json `files` leaves out `dist/**/*.map`, two thirds of
-    // the package's bytes. Node reads a map only with that flag, and finds
-    // none in an install, so a user's stack trace names the same dist lines.
+    // the package's bytes. Node reads a map only with that flag, so a default
+    // stack trace from an install is unchanged; one with the flag now names the
+    // dist chunk lines, not the src/*.ts lines it named while maps shipped.
     sourcemap: true,
     minify: false,
     // `clean: false` on BOTH configs: tsup builds an array in parallel, and a
