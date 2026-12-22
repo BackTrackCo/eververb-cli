@@ -771,7 +771,7 @@ const TaskOfferSchema = z
       .min(1)
       .transform((rows) => rows.slice(0, 16)),
     hint: z.string().min(1).max(2_000),
-    /** Services a person picks among, as one compare group: each option is a
+    /** Services a person picks among, as one compare group: each option is an
      *  operation, and `all` runs every one side by side. */
     choices: OfferChoicesSchema.optional(),
     bound: z
@@ -1599,7 +1599,7 @@ export async function requestDecision(
 /**
  * THE ANSWER OF A ROUTER THAT PREDATES ROUTED OPERATIONS to an offer request on the
  * free route: `native` with the reason code `fee_required`, which says the
- * form belongs on the paid route. A operation client then sends the same call there
+ * form belongs on the paid route. An operation client then sends the same call there
  * without `task`, as it always did.
  */
 export function isFeeRequired(decision: { action: string } | undefined): boolean {

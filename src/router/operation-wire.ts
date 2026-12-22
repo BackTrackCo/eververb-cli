@@ -14,7 +14,7 @@ import { SettingsHashSchema, type WireSettings } from './settings-wire';
  * each read tolerantly like every answer (a field this build does not know is
  * dropped, never a failure), each field it knows held to its bounds:
  *
- * - THE OPERATION READ, free: `{operation}` answers what a operation takes, what comes back
+ * - THE OPERATION READ, free: `{operation}` answers what an operation takes, what comes back
  *   and what one run costs, with no service, URL or payee.
  * - THE OFFER, free (`decision.ts`, `TaskOfferSchema`): the need and its operations.
  * - THE RUN, paid: `{operation, run, caps}` answers with the one service's own
@@ -51,7 +51,7 @@ const OperationReadSchema = z.object({
 });
 export type OperationRead = z.infer<typeof OperationReadSchema>;
 
-/** The free read answers a operation, or a decision that says why not (an unknown
+/** The free read answers an operation, or a decision that says why not (an unknown
  *  id is `needs_input`). */
 export const OperationReadResponseSchema = z.union([OperationReadSchema, ToolResponseSchema]);
 
@@ -117,7 +117,7 @@ export const RunResponseSchema = envelope(
 export type RunResponse = z.infer<typeof RunResponseSchema>;
 
 /** The free read of one operation. `accepts` carries `operation`, which makes the
- *  answer a operation client's. */
+ *  answer an operation client's. */
 export function buildOperationReadBody(request: {
   operation: string;
   bazaar: boolean;
@@ -135,7 +135,7 @@ export function buildOperationReadBody(request: {
 
 /**
  * THE RUN REQUEST: the operation, the run id this client picked, the amounts it
- * approved, the offer it follows and, for a operation whose input holds a URL, the
+ * approved, the offer it follows and, for an operation whose input holds a URL, the
  * URL's bare host for page routing. It carries no input text.
  */
 export function buildRunBody(request: {

@@ -29,7 +29,7 @@ import {
  * THE NETWORK SIDE OF A ROUTED OPERATION: the free read, the free offer with its
  * fall back to today's paid flow, and the paid run.
  *
- * AN OFFER NEVER PAYS. A operation client sends a hook line, a `{query}` and a
+ * AN OFFER NEVER PAYS. An operation client sends a hook line, a `{query}` and a
  * `{refused}` to the free route as a plain request: no payer, no wallet, no
  * turn on the routing channel, no 402 and no top-up wait. A router that
  * predates routed operations answers `native` with `fee_required`; the same call
@@ -235,7 +235,7 @@ export async function requestRunOnce(
 }
 
 /**
- * DOCTOR'S CHECK OF THE ROUTED-OPERATION ANSWER: one free read of a operation id nobody
+ * DOCTOR'S CHECK OF THE ROUTED-OPERATION ANSWER: one free read of an operation id nobody
  * has. A router that knows routed operations answers it with a decision (`needs_input`);
  * one that predates them refuses the unknown form (`validation_failed`), and
  * this CLI then sends offers to the paid route as it always did. Nothing is

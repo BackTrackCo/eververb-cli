@@ -93,7 +93,7 @@ export interface OperationEnv {
 
 const usd = (atomic: bigint): string => `$${toMoney(atomic.toString()).usd}`;
 
-/** The one operation a call names: a compare key picks among a operation's services. */
+/** The one operation a call names: a compare key picks among an operation's services. */
 interface TaskCall {
   operation: string;
   input: Record<string, unknown>;
@@ -111,7 +111,7 @@ interface TaskCall {
  */
 export const LEGACY_ROUTER = 'legacy_router';
 
-/** The arguments of a call that is not a operation call, so {@link runOperationForm}
+/** The arguments of a call that is not an operation call, so {@link runOperationForm}
  *  hands it back to the ordinary tool. */
 const OTHER_FORMS = ['query', 'tool', 'browse', 'job', 'source'] as const;
 
@@ -459,7 +459,7 @@ function hostOfInput(operation: Operation, input: Record<string, unknown>): stri
 }
 
 /**
- * ONE RUN OF A OPERATION. `approved` are the slots of a quote a person said yes to:
+ * ONE RUN OF AN OPERATION. `approved` are the slots of a quote a person said yes to:
  * the fee's, then the provider's. Without them the plan is admitted here.
  */
 export async function runOperation(
@@ -1127,7 +1127,7 @@ async function maybePaidResult(
 }
 
 /**
- * THE QUOTE A PERSON SAID YES TO, run: a run of a operation whose plan was over the
+ * THE QUOTE A PERSON SAID YES TO, run: a run of an operation whose plan was over the
  * automatic limits. Its slots are the quote's: the fee's, then the provider's.
  */
 export async function runOperationQuoted(
