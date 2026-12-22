@@ -100,7 +100,7 @@ Every routing call carries the saved rules, and the file is reread on every call
 
 ### Routing fee and deposit
 
-An offer is free. EverVerb charges 15% of the estimated tool cost to route a paid run, in USDC on Base. The CLI checks the fee and the provider's maximum together against your spend limits. It checks the provider's price against the service spec too. If the quoted fee exceeds your limit, the CLI never substitutes the router's fixed $0.003 quote. It uses that quote only when the answer has none of its own. A router that predates routed operations can still charge for an offer on its paid route.
+An offer is free. EverVerb charges 5% of the estimated tool cost to route a paid run, in USDC on Base. The CLI checks the fee and the provider's maximum together against your spend limits. It checks the provider's price against the service spec too. If the quoted fee exceeds your limit, the CLI never substitutes the router's fixed $0.003 quote. It uses that quote only when the answer has none of its own. A router that predates routed operations can still charge for an offer on its paid route.
 
 EverVerb pays routing fees from a routing balance. It normally tops up that balance from your wallet when its MCP server starts or the balance falls below $0.003. With `router.enabled false` there is no startup top-up. A paid call waits for a top-up in progress up to its deadline. If a run needs more credit, it carries its own deposit and leaves room for the services you chose.
 

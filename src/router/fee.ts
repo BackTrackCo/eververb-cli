@@ -22,7 +22,7 @@ import { agentFixFor, WALLET_REASONS } from './wallet-reasons';
  */
 
 /** Share of expected provider spend used in estimates and consent text. */
-export const ROUTING_FEE_PERCENT = 15n;
+export const ROUTING_FEE_PERCENT = 5n;
 /** Separate limit for the model router, independent of paid tool routing. */
 export const MODEL_ROUTING_FEE_CEILING_ATOMIC = 250_000n;
 /**

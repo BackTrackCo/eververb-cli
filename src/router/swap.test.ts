@@ -393,7 +393,7 @@ describe('the swap of a bound operation input', () => {
       required: ['query'],
       additionalProperties: false,
     },
-    price: { expectedAtomic: '7000', maxAtomic: '7700', feeAtomic: '1050' },
+    price: { expectedAtomic: '7000', maxAtomic: '7700', feeAtomic: '350' },
     free: false,
     kind: 'search',
   };
@@ -432,7 +432,7 @@ describe('the swap of a bound operation input', () => {
             run: parsed.run,
             operation: parsed.operation,
             expiresAt: new Date(Date.now() + 900_000).toISOString(),
-            routingFeeAtomic: '1050',
+            routingFeeAtomic: '350',
             spec: {
               capabilityId: 'web-search-seller',
               provider: 'Exa',
@@ -501,8 +501,8 @@ describe('the swap of a bound operation input', () => {
     expect(ran.envelope).toMatchObject({
       status: 'native',
       swap: 'handback',
-      receipt: { routingFee: { amount: '$0.00105', paid: true }, service: { state: 'not_paid' } },
-      cost: expect.arrayContaining(['routing fee 0.00105 USD']),
+      receipt: { routingFee: { amount: '$0.00035', paid: true }, service: { state: 'not_paid' } },
+      cost: expect.arrayContaining(['routing fee 0.00035 USD']),
     });
     expect(ran.summary).toContain("EverVerb's routing fee for it was paid");
     expect(net.paidRoute).toHaveLength(1);

@@ -6,7 +6,7 @@
     "run": "0b8f2a0e-5c1d-4f3a-9d65-0a1c0d7e9b11",
     "operation": "x-post-search",
     "expiresAt": "2026-11-28T00:41:18.289Z",
-    "routingFeeAtomic": "750",
+    "routingFeeAtomic": "250",
     "spec": {
       "capabilityId": "glim-x-search",
       "provider": "glim",

@@ -36,7 +36,7 @@
     "price": {
       "expectedAtomic": "5000",
       "maxAtomic": "5500",
-      "feeAtomic": "750"
+      "feeAtomic": "250"
     },
     "free": false,
     "kind": "Posts and threads"

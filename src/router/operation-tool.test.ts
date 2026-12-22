@@ -77,7 +77,7 @@ const OPERATION = {
     required: ['query'],
     additionalProperties: false,
   },
-  price: { expectedAtomic: '5000', maxAtomic: '5500', feeAtomic: '750' },
+  price: { expectedAtomic: '5000', maxAtomic: '5500', feeAtomic: '250' },
   free: false,
   kind: 'search',
 };
@@ -280,7 +280,7 @@ class Stub {
             run,
             operation: String(body?.operation ?? OP),
             expiresAt,
-            routingFeeAtomic: String(750 * members.length),
+            routingFeeAtomic: String(250 * members.length),
             calls: members.map((m, i) => ({
               ...(m.key !== undefined ? { key: m.key } : {}),
               label: `member ${i}`,
@@ -290,7 +290,7 @@ class Stub {
         });
       }
       const known = this.runs.get(run);
-      const fee = known?.settled === true ? '0' : (this.answer.runFeeAtomic ?? '750');
+      const fee = known?.settled === true ? '0' : (this.answer.runFeeAtomic ?? '250');
       if (fee !== '0') this.feePayments += 1;
       this.runs.set(run, { settled: true });
       return json({
@@ -424,7 +424,7 @@ describe("an operation run returns the service's own result", () => {
       operation: OP,
       service: 'service-a',
       receipt: {
-        routingFee: { amount: '$0.00075', paid: true },
+        routingFee: { amount: '$0.00025', paid: true },
         service: { state: 'paid', amount: '$0.005', payee: PAYEE_A },
       },
     });
@@ -437,7 +437,7 @@ describe("an operation run returns the service's own result", () => {
     // The input stays here: the run request carries none of it.
     const run = stub.runBodies()[0]!;
     expect(JSON.stringify(run)).not.toContain('min_faves');
-    expect(run).toMatchObject({ operation: OP, caps: { fee: '750', service: '5500' } });
+    expect(run).toMatchObject({ operation: OP, caps: { fee: '250', service: '5500' } });
     expect((run.accepts as string[]).includes('operation')).toBe(true);
   });
 
@@ -478,7 +478,7 @@ describe("an operation run returns the service's own result", () => {
     const stub = new Stub({ lead: SPEC_A() }, [A]);
     const d = deps(stub);
     await runRequestTool({ operation: OP, input: INPUT }, d);
-    expect(d.routed.limits).toEqual([750n]);
+    expect(d.routed.limits).toEqual([250n]);
     expect(d.routed.services).toEqual([5500n]);
   });
 });
@@ -577,8 +577,8 @@ describe('one quote for both payments', () => {
     const stopped = await runRequestTool({ operation: OP, input: INPUT }, d);
     expect(stopped.envelope).toMatchObject({ status: 'needs_approval' });
     const quote = stopped.envelope.quote as { id: string; total: string; what: string };
-    expect(quote.total).toBe('$0.00625');
-    expect(stopped.summary).toContain('about $0.00575');
+    expect(quote.total).toBe('$0.00575');
+    expect(stopped.summary).toContain('about $0.00525');
     expect(stub.paidRouteRequests()).toBe(0);
     expect(stub.serviceRequests()).toBe(0);
     expect(d.routed.sent).toBe(0);
@@ -608,11 +608,11 @@ describe('a run over its caps', () => {
     stub.answer.operationsById = {
       [OP]: {
         ...OPERATION,
-        price: { expectedAtomic: '7000', maxAtomic: '7700', feeAtomic: '1050' },
+        price: { expectedAtomic: '7000', maxAtomic: '7700', feeAtomic: '350' },
       },
     };
     const read = await runRequestTool({ operation: OP }, d);
-    expect(read.envelope).toMatchObject({ price: { expected: '$0.007', routingFee: '$0.00105' } });
+    expect(read.envelope).toMatchObject({ price: { expected: '$0.007', routingFee: '$0.00035' } });
     expect(stub.serviceRequests()).toBe(0);
   });
 });
@@ -636,7 +636,7 @@ describe('the approved operation payment plan', () => {
         dir,
         {
           ...OPERATION,
-          price: { expectedAtomic: '7000', maxAtomic: '7500', feeAtomic: '1000' },
+          price: { expectedAtomic: '7000', maxAtomic: '7500', feeAtomic: '350' },
         },
         undefined,
       );
@@ -646,7 +646,7 @@ describe('the approved operation payment plan', () => {
         d,
       );
 
-      const fee = 750n * BigInt(count ?? 1);
+      const fee = 250n * BigInt(count ?? 1);
       expect(ran.envelope.status).toBe('fulfilled');
       expect(d.routed.limits).toEqual([fee]);
       expect(stub.runBodies()).toMatchObject([{ caps: { fee: fee.toString(), service: '5500' } }]);
@@ -693,7 +693,7 @@ describe('a service reply lost after the payment was signed', () => {
     expect(lost.envelope).toMatchObject({
       possiblyPaid: true,
       receipt: {
-        routingFee: { amount: '$0.00075', paid: true },
+        routingFee: { amount: '$0.00025', paid: true },
         service: { state: 'possibly_paid', payee: PAYEE_A },
       },
     });
@@ -730,7 +730,7 @@ describe('a run answer lost on the way back', () => {
     expect(new Set(runs).size).toBe(1);
     expect(runs).toHaveLength(2);
     expect(stub.feePayments).toBe(1);
-    expect(result.envelope).toMatchObject({ receipt: { routingFee: { amount: '$0.00075' } } });
+    expect(result.envelope).toMatchObject({ receipt: { routingFee: { amount: '$0.00025' } } });
   });
 
   it('is asked to pay again when the first payment never settled, and pays the fee once in total', async () => {
@@ -1137,7 +1137,7 @@ describe('a set of runs', () => {
     );
     expect(result.envelope).toMatchObject({
       status: 'fulfilled',
-      receipt: { routingFee: { amount: '$0.0015' } },
+      receipt: { routingFee: { amount: '$0.0005' } },
     });
     const members = result.envelope.results as { result: string; payment: { state: string } }[];
     expect(JSON.parse(members[0]!.result)).toEqual(PROJECTED_A);
@@ -1147,10 +1147,10 @@ describe('a set of runs', () => {
     expect(stub.signatures.get(SERVICE_A)).toBe(1);
     expect(stub.signatures.get(SERVICE_B)).toBe(1);
     const run = stub.runBodies()[0]!;
-    expect(run).toMatchObject({ choice: 'all', caps: { fee: '1500', service: '5500' } });
+    expect(run).toMatchObject({ choice: 'all', caps: { fee: '500', service: '5500' } });
     expect(JSON.stringify(run)).not.toContain('min_faves');
     for (const name of NAMES) expect(textOf(result)).not.toContain(name);
-    expect(d.routed.limits.at(-1)).toBe(1500n);
+    expect(d.routed.limits.at(-1)).toBe(500n);
     expect(d.routed.services.at(-1)).toBe(11_000n);
   });
 
@@ -1163,7 +1163,7 @@ describe('a set of runs', () => {
     const d = deps(stub, { approves: true });
     const stopped = await runRequestTool({ operation: OP, count: 2, input: INPUT }, d);
     expect(stopped.envelope).toMatchObject({ status: 'needs_approval' });
-    expect((stopped.envelope.quote as { total: string }).total).toBe('$0.0125');
+    expect((stopped.envelope.quote as { total: string }).total).toBe('$0.0115');
     expect(stub.paidRouteRequests()).toBe(0);
     expect(stub.serviceRequests()).toBe(0);
     const quote = stopped.envelope.quote as { id: string; total: string; what: string };
@@ -1236,7 +1236,7 @@ describe('offer picks and open-Bazaar rows', () => {
     });
     const run = stub.runBodies()[0]!;
     expect(run).toMatchObject({ operation: 'listing-1', offer: row.offer });
-    expect(run).toMatchObject({ caps: { fee: '750', service: '5500' } });
+    expect(run).toMatchObject({ caps: { fee: '250', service: '5500' } });
     for (const name of NAMES) expect(textOf(ran)).not.toContain(name);
   });
 
@@ -1641,7 +1641,7 @@ describe("the router's real answers", () => {
     );
     expect(ran.envelope).toMatchObject({ status: 'fulfilled', operation: 'x-post-search' });
     expect(stub.signatures.get(GLIM)).toBe(1);
-    expect(stub.runBodies()[0]).toMatchObject({ caps: { fee: '750', service: '5500' } });
+    expect(stub.runBodies()[0]).toMatchObject({ caps: { fee: '250', service: '5500' } });
     expect(textOf(ran)).not.toContain('glim.sh');
   });
 

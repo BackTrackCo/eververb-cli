@@ -116,7 +116,7 @@ Use EverVerb to make a 10-second welcome voiceover for my app.
 
 Example provider prices vary by tool and inputs and exclude EverVerb's routing fee. The quote for your call applies; [the full catalog has every tool and its current price →](https://eververb.com/tools)
 
-Browsing, reading an operation and getting offers are free. For a paid run, EverVerb charges 15% of the estimated tool cost for routing. The provider charges separately. Selected Context7 docs need no wallet or routing fee.
+Browsing, reading an operation and getting offers are free. For a paid run, EverVerb charges 5% of the estimated tool cost for routing. The provider charges separately. Selected Context7 docs need no wallet or routing fee.
 
 ## Wallet and limits
 

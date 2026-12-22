@@ -258,7 +258,8 @@ export async function runOperationForm(
  * input schema of its own: the router's row gives its price, and the listing's
  * own spec arrives with the run and checks the input before anything is paid.
  * The caps are the row's price with the router's usual 10% headroom, and the
- * routing fee is 15% of the price. Null when the price cannot be read.
+ * routing fee is ROUTING_FEE_PERCENT of the price, rounded up. Null when the
+ * price cannot be read.
  */
 function bazaarOperation(row: OperationRow): Operation | null {
   let price: bigint;
