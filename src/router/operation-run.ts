@@ -150,7 +150,7 @@ export async function runOperationForm(
   if (operation.length === 0 || operation.length > 200) {
     return fail(
       'needs_input',
-      '`operation` takes a operation id from request({browse}) or an offer.',
+      '`operation` takes an operation id from request({browse}) or an offer.',
     );
   }
   const others = OTHER_FORMS.filter((key) => args[key] !== undefined);
@@ -340,7 +340,7 @@ async function readOperation(
       }),
     };
   }
-  return { refused: fail('failed', 'The router did not answer with a operation.') };
+  return { refused: fail('failed', 'The router did not answer with an operation.') };
 }
 
 /** `request({operation})`: what the operation takes, returns and costs. Free. */

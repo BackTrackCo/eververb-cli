@@ -251,7 +251,7 @@ export async function checkOperationAnswer(deps: Omit<DecisionDeps, 'route'>): P
     anonymous: true,
   });
   if (read.status === 'decided') {
-    return { status: 'ok', detail: 'the router answers a operation read, and offers are free' };
+    return { status: 'ok', detail: 'the router answers an operation read, and offers are free' };
   }
   if (read.status === 'failed' && read.errorCode === 'validation_failed') {
     // Nothing to fix: the paid route serves every offer, as it always did.
