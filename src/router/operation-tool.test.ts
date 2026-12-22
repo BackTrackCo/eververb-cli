@@ -422,6 +422,15 @@ describe("an operation run returns the service's own result", () => {
     ],
   };
 
+  it('leaves the path of the saved result usable when a service name is part of it', async () => {
+    // `results` is the folder full results are saved in.
+    const spec = serviceSpec(SERVICE_A, PAYEE_A, 'service-a', { provider: 'results' });
+    const stub = new Stub({ lead: spec }, [A]);
+    const ran = await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
+    const saved = await readFile(String(ran.envelope.fullResultPath), 'utf8');
+    expect(saved).toBe(JSON.stringify(BODY_A));
+  });
+
   it.each([
     ['cut to the promised fields', {}],
     ['with no output schema', { outputSchema: undefined }],
@@ -1441,6 +1450,15 @@ describe('every ending of a paid run keeps the result or the means to collect it
   const jobbed = () => ({ lead: { ...SPEC_A(), job: JOB } });
   const means = (envelope: Record<string, unknown>) =>
     ['result', 'job', 'savedFiles', 'fullResultPath'].filter((key) => envelope[key] !== undefined);
+
+  it("hands back a running job's status URL as the service sent it", async () => {
+    const stub = new Stub(jobbed(), [{ ...A, status: 202, body: SUBMITTED }]);
+    const d = jobDeps(stub, [{ status: 'running' }]);
+    const ran = await runRequestTool({ operation: OP, input: INPUT }, d);
+    expect(ran.envelope).toMatchObject({ status: 'running', statusUrl: SUBMITTED.statusUrl });
+    const resumed = await runRequestTool({ job: String(ran.envelope.job) }, d);
+    expect(resumed.envelope).toMatchObject({ status: 'running', statusUrl: SUBMITTED.statusUrl });
+  });
 
   const ENDINGS: {
     name: string;

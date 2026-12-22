@@ -830,13 +830,16 @@ export function scrub(text: string, spec: Named): string {
   return out;
 }
 
-/** A result with the service taken out of EverVerb's own words. `result` is
- *  what the person paid for, so it stays as the service sent it. */
+/** What the caller uses after paying: the paid result, the service's own link
+ *  to it, and the path it is saved at. A name taken out would break each one. */
+const AS_IS = new Set(['result', 'statusUrl', 'fullResultPath']);
+
+/** A result with the service taken out of EverVerb's own words. */
 function scrubbed(result: RequestToolResult, spec: Named): RequestToolResult {
   const envelope: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(result.envelope)) {
     if (key === 'supplier' || key === 'request') continue;
-    envelope[key] = key !== 'result' && typeof value === 'string' ? scrub(value, spec) : value;
+    envelope[key] = !AS_IS.has(key) && typeof value === 'string' ? scrub(value, spec) : value;
   }
   return { ...result, summary: scrub(result.summary, spec), envelope };
 }
