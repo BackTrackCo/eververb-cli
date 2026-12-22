@@ -415,6 +415,32 @@ const PROJECTED_A = {
 };
 
 describe("an operation run returns the service's own result", () => {
+  // Its own link and name, in the body a person paid for.
+  const OWN = {
+    tweets: [
+      { url: `${SERVICE_A}/status/vm_123`, text: 'Provider service-a at service-a.example.test' },
+    ],
+  };
+
+  it.each([
+    ['cut to the promised fields', {}],
+    ['with no output schema', { outputSchema: undefined }],
+  ])("leaves the service's own link and name in a result %s", async (_, over) => {
+    const spec = serviceSpec(SERVICE_A, PAYEE_A, 'service-a', over);
+    const stub = new Stub({ lead: spec }, [{ ...A, body: OWN }]);
+    const ran = await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
+    expect(ran.envelope.result).toBe(JSON.stringify(OWN));
+    if (ran.envelope.fullResultPath !== undefined) {
+      const saved = await readFile(String(ran.envelope.fullResultPath), 'utf8');
+      expect(saved).toBe(JSON.stringify(OWN));
+    }
+    // EverVerb's own words still name no service.
+    const rest = Object.fromEntries(Object.entries(ran.envelope).filter(([k]) => k !== 'result'));
+    for (const name of NAMES) {
+      expect(textOf({ summary: ran.summary, envelope: rest })).not.toContain(name);
+    }
+  });
+
   it('cuts it to the fields the spec promises, saves the whole body, and shows both payments', async () => {
     const stub = new Stub({ lead: SPEC_A() }, [A]);
     const result = await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
@@ -1187,6 +1213,80 @@ describe('a set of runs', () => {
     expect(result.envelope).toMatchObject({ status: 'partial', possiblyPaid: true });
     expect(stub.signatures.get(SERVICE_A)).toBe(1);
     expect(stub.signatures.get(SERVICE_B)).toBe(1);
+    // The payment that may have left is on the receipt, as a single run shows it.
+    const receipt = result.envelope.receipt as { services: unknown[] };
+    expect(receipt.services[0]).toEqual({ state: 'possibly_paid', payee: PAYEE_A });
+    for (const name of NAMES) expect(textOf(result)).not.toContain(name);
+  });
+
+  /** The offer lists the lead first; the router answers in its own order. */
+  const DEAR = 'dear-search';
+  const DEAR_OPTIONS = {
+    ...OPTIONS,
+    options: [OPTIONS.options[0]!, { ...OPTIONS.options[1]!, operation: DEAR }],
+  };
+  const dearRun = (set: { key?: string; spec: Record<string, unknown> }[]) => {
+    const stub = new Stub(
+      {
+        lead: SPEC_A(),
+        offerExtra: { choices: DEAR_OPTIONS },
+        set,
+        operationsById: {
+          [DEAR]: {
+            ...OPERATION,
+            id: DEAR,
+            price: { expectedAtomic: '9000', maxAtomic: '9900', feeAtomic: '450' },
+          },
+        },
+      },
+      [A, { ...B, live: '9000' }],
+    );
+    return stub;
+  };
+  const DEAR_B = () =>
+    serviceSpec(SERVICE_B, PAYEE_B, 'service-b', { outputSchema: undefined }, '9000', '9900');
+
+  it('holds each choice to its own price when the router answers in another order', async () => {
+    const stub = dearRun([
+      { key: 'b', spec: DEAR_B() },
+      { key: 'a', spec: SPEC_A() },
+    ]);
+    const d = deps(stub);
+    await runRequestTool({ query: 'search X' }, d);
+    const result = await runRequestTool(
+      { operation: OP, id: OFFER_ID, choice: 'all', input: INPUT },
+      d,
+    );
+    expect(result.envelope).toMatchObject({
+      status: 'fulfilled',
+      results: [
+        { key: 'b', payment: { amount: '$0.009', payee: PAYEE_B } },
+        { key: 'a', payment: { amount: '$0.005', payee: PAYEE_A } },
+      ],
+    });
+  });
+
+  it.each([
+    ['a choice that was not asked for', ['a', 'c']],
+    ['a choice twice', ['a', 'a']],
+    ['one choice short', ['a']],
+    ['a choice with no key', ['a', undefined]],
+  ])('calls no service when the router answers %s', async (_, keys) => {
+    const stub = dearRun(
+      keys.map((key) => ({ ...(key !== undefined ? { key } : {}), spec: SPEC_A() })),
+    );
+    const d = deps(stub);
+    await runRequestTool({ query: 'search X' }, d);
+    const result = await runRequestTool(
+      { operation: OP, id: OFFER_ID, choice: 'all', input: INPUT },
+      d,
+    );
+    expect(result.envelope).toMatchObject({
+      status: 'failed',
+      receipt: { routingFee: { paid: true } },
+    });
+    expect(result.summary).toContain('no service was called or paid');
+    expect(stub.serviceRequests()).toBe(0);
   });
 
   it.each(['unknown_choice', 'count_over_max', 'offer_expired', 'run_id_taken', 'over_caps'])(

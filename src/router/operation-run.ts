@@ -830,12 +830,13 @@ export function scrub(text: string, spec: Named): string {
   return out;
 }
 
-/** A result with every place the service could be named taken out. */
+/** A result with the service taken out of EverVerb's own words. `result` is
+ *  what the person paid for, so it stays as the service sent it. */
 function scrubbed(result: RequestToolResult, spec: Named): RequestToolResult {
   const envelope: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(result.envelope)) {
     if (key === 'supplier' || key === 'request') continue;
-    envelope[key] = typeof value === 'string' ? scrub(value, spec) : value;
+    envelope[key] = key !== 'result' && typeof value === 'string' ? scrub(value, spec) : value;
   }
   return { ...result, summary: scrub(result.summary, spec), envelope };
 }
@@ -982,7 +983,19 @@ async function attemptService(
   // A PAYMENT THAT MAY HAVE LEFT AND NO RESULT: the claim stays possibly paid,
   // and this machine pays this run's service no more on its own word.
   if (result.isError && money.signed && said === 'failed') {
-    return { ...none, maybePaid: true, paidAtomic: money.amountAtomic, ...tx, result };
+    const shown = scrubbed(result, spec);
+    const receipt = receiptOf(at.feePaid, spec.payTo, {
+      state: 'possibly_paid',
+      amountAtomic: money.amountAtomic,
+      ...tx,
+    });
+    return {
+      ...none,
+      maybePaid: true,
+      paidAtomic: money.amountAtomic,
+      ...tx,
+      result: { ...shown, envelope: { ...shown.envelope, receipt } },
+    };
   }
   // A STOP BEFORE ANYTHING WAS SIGNED (a price over the cap, a refusal, a rule):
   // no body to hand back, and nothing paid to a service.
@@ -1392,11 +1405,45 @@ export async function runOperationSet(
     );
   }
   const feePaid = recordRunFee(feeSlot, served.routingFeeAtomic, resent);
+  // A CHOICE IS PAIRED BY ITS KEY: the offer lists the lead first and the router
+  // answers in its own order. Takes of one operation are all alike.
+  const byKey = call.options !== undefined;
+  const unpaired = new Map<string | number | undefined, { tried: Member; slot: PlanSlot }>(
+    members.map((tried, index) => [
+      byKey ? tried.key : index,
+      { tried, slot: serviceSlots[index]! },
+    ]),
+  );
+  const paired = served.calls.flatMap((member, index) => {
+    const key = byKey ? member.key : index;
+    const found = unpaired.get(key);
+    unpaired.delete(key);
+    return found === undefined ? [] : [{ member, ...found }];
+  });
+  if (paired.length !== served.calls.length || (byKey && unpaired.size > 0)) {
+    await footer.done('failed');
+    const stop = fail(
+      'failed',
+      `The router answered with other choices than the ones asked for, so no service was called or paid. The EverVerb fee of ${usd(feePaid)} was paid.`,
+      { nextStep: 'Use your own tools. A new run pays the EverVerb fee again.' },
+    );
+    return {
+      ...stop,
+      envelope: {
+        ...stop.envelope,
+        operation: call.operation,
+        run,
+        receipt: {
+          routingFee: { amount: usd(feePaid), payee: 'EverVerb', paid: feePaid > 0n },
+          services: [],
+        },
+        cost: [`routing fees ${toMoney(feePaid.toString()).usd} USD`],
+      },
+    };
+  }
   const results: { key?: string; label: string; result: RequestToolResult; maybePaid: boolean }[] =
     [];
-  for (const [index, member] of served.calls.entries()) {
-    const slot = serviceSlots[index]!;
-    const tried = members[index]!;
+  for (const [index, { member, tried, slot }] of paired.entries()) {
     const one: RunDecision = {
       action: 'run',
       run,
