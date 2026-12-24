@@ -1832,6 +1832,7 @@ async function payAndDeliver(
       call.agentBuilt === true &&
       leftAtomic === 0n &&
       (detail.status === 400 || detail.status === 422);
+    const sameId = call.runFeePaid === true ? '' : ' with the same id';
     // A PRICE THAT VARIES WITH THE INPUT, quoted over the spec's ceiling for
     // this one: a smaller input is the fix, and a fresh decision would only
     // hand back the same spec.
@@ -1846,12 +1847,16 @@ async function payAndDeliver(
       BigInt(live) > BigInt(ceiling);
     const overPrice = `The live price is higher than the approved $${toMoney(ceiling ?? '0').usd}, so`;
     const smaller = 'Change the input (a smaller size, a shorter clip, fewer items) and call again';
+    // A run's routing fee was paid before its service was asked for anything.
+    const feeSpent = 'The routing fee of this run was paid, and a new call pays it again.';
     const reason = overCeiling
       ? call.runFeePaid === true
-        ? `${overPrice} the service was not paid. The routing fee of this run was paid, and a new call pays it again. ${smaller}.`
+        ? `${overPrice} the service was not paid. ${feeSpent} ${smaller}.`
         : `${overPrice} nothing was paid. ${smaller} with the same id.`
       : rejectedInput
-        ? `${call.provider} rejected this input before any payment (HTTP ${String(detail.status)}): see providerError. Fix the input and call again with the same id.`
+        ? call.runFeePaid === true
+          ? `${call.provider} rejected this input, so the service was not paid (HTTP ${String(detail.status)}): see providerError. ${feeSpent} Fix the input and call again.`
+          : `${call.provider} rejected this input before any payment (HTTP ${String(detail.status)}): see providerError. Fix the input and call again with the same id.`
         : cli !== undefined && isLowFundsRefusal(cli)
           ? `${shortOfFunds({ label: call.label, provider: call.provider, priceAtomic: leftAtomic })} ${LOW_FUNDS_TAIL}`
           : cli !== undefined
@@ -1917,10 +1922,11 @@ async function payAndDeliver(
         // A LONG JOB STILL RUNNING: where its result will be, and that this
         // call was paid, so a second one would pay again.
         ...(typeof detail.statusUrl === 'string' ? { statusUrl: detail.statusUrl } : {}),
+        // A run is called again by its operation: it has no id to repeat.
         ...(overCeiling
-          ? { nextStep: 'Change the input and call again with the same id.' }
+          ? { nextStep: `Change the input and call again${sameId}.` }
           : rejectedInput
-            ? { nextStep: 'Fix the input and call again with the same id.' }
+            ? { nextStep: `Fix the input and call again${sameId}.` }
             : typeof detail.statusUrl === 'string'
               ? {
                   nextStep:

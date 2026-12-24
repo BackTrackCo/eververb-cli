@@ -157,6 +157,8 @@ interface ServiceScript {
   body: unknown;
   /** The paid leg's reply never arrives. */
   dropsReply?: boolean;
+  /** The provider refuses the input before it asks for any payment. */
+  refusesInput?: boolean;
   /** The facilitator refuses the payment because the wallet is short. */
   shortOfFunds?: boolean;
   /** The status of the paid answer (a job's submit answers 202). */
@@ -315,6 +317,7 @@ class Stub {
     }
     const service = this.services.find((s) => s.url === url);
     if (service === undefined) throw new Error(`unscripted request to ${url}`);
+    if (service.refusesInput === true) return json({ error: 'bad query' }, 400);
     if (!signed) {
       return json({}, 402, {
         'PAYMENT-REQUIRED': buildPaymentRequired({ amount: service.live, payTo: service.payTo })
@@ -611,6 +614,18 @@ describe('every call is a new run', () => {
     expect(stub.totalSignatures()).toBe(0);
     expect(stub.feePayments).toBe(1);
     expect(stub.calls.some((c) => c.url === SERVICE_B)).toBe(false);
+  });
+
+  it('does not say that a refused input came before any payment when the fee was paid', async () => {
+    const stub = new Stub({ lead: SPEC_A() }, [{ ...A, refusesInput: true }]);
+    const result = await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
+    expect(result.envelope).toMatchObject({
+      receipt: { routingFee: { paid: true }, service: { state: 'not_paid' } },
+      nextStep: 'Fix the input and call again.',
+    });
+    expect(result.envelope.reason).toBe(
+      'the service rejected this input, so the service was not paid (HTTP 400): see providerError. The routing fee of this run was paid, and a new call pays it again. Fix the input and call again.',
+    );
   });
 
   it('does not say that nothing was paid when the fee of the run was', async () => {
