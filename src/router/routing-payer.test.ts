@@ -2234,3 +2234,19 @@ describe('a top-up of the routing balance is not spend', () => {
     expect(router.depositedOn).toEqual(['call', 'warm']);
   });
 });
+
+describe('a payment kind this client cannot make', () => {
+  it('is named as that, with nothing signed, sent or tried again', async () => {
+    const router = new FakeRouter({ amount: '50000' });
+    router.requirement.scheme = 'exact';
+    const signTypedData = vi.fn();
+    const p = payer(router, {
+      getSigner: async () => ({ ...testSigner(wallet), signTypedData }),
+    });
+    const outcome = await routeOnce(p, router);
+    expect(skippedWhy(outcome, router)).toBe('payment_unsupported');
+    expect(signTypedData).not.toHaveBeenCalled();
+    expect(router.paidRequests()).toBe(0);
+    expect((await readSpendSummary(dir, { now: () => clock }))?.committedAtomic ?? '0').toBe('0');
+  });
+});

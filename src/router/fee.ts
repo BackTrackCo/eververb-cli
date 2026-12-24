@@ -4,6 +4,7 @@ import { evaluateSpendPolicy, type PolicyReason, type SpendPolicy } from '../lib
 import {
   DEPOSIT_DEFERRED,
   NO_PAYER,
+  PAYMENT_UNSUPPORTED,
   TOP_UP_UNAVAILABLE,
   TOPPING_UP,
   type DecisionRoute,
@@ -253,6 +254,10 @@ const UNPAID: Record<string, { reason: string; fix: string }> = {
   payment_failed: {
     reason: 'the routing payment failed',
     fix: 'Run `eververb doctor`.',
+  },
+  [PAYMENT_UNSUPPORTED]: {
+    reason: 'the router asks for a payment this version cannot make',
+    fix: 'Nothing was signed or paid.',
   },
   [FEE_ABOVE_CEILING]: {
     reason: 'the fee is higher than the fee quoted for this call',

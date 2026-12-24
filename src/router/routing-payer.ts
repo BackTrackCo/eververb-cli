@@ -34,6 +34,7 @@ import {
   isUnreachable,
   isWarmAnswer,
   PAYMENT_FAILED,
+  PAYMENT_UNSUPPORTED,
   DEADLINE_AFTER_PAYMENT_SENT,
   ROUTE_PAID_PATH,
   RouteSkipped,
@@ -993,7 +994,7 @@ export class RoutingPayer {
           lane && modelChannelLane(lane.path) === 'model-inference'
             ? modelOffer(offers, lane.ceilingAtomic)
             : chosenOffer(offers);
-        if (!offer) throw new RouteSkipped(PAYMENT_FAILED);
+        if (!offer) throw new RouteSkipped(lane ? PAYMENT_FAILED : PAYMENT_UNSUPPORTED);
         const quoted = BigInt(offer.amount);
         call.quoted = quoted;
         const limit = this.paymentCeiling();

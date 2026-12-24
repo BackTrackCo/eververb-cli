@@ -1483,6 +1483,8 @@ export class RouteSkipped extends Error {
 export const CHANNEL_BUSY = 'channel_busy';
 /** The paid call got no answer, a refused payment or a server error. */
 export const PAYMENT_FAILED = 'payment_failed';
+/** The router's 402 asks for no payment this client can make: nothing is signed. */
+export const PAYMENT_UNSUPPORTED = 'payment_unsupported';
 /** The payment went out and the call's budget ran out before its answer:
  *  no fault. `eververb mcp` lets the request finish, so it is recorded. */
 export const DEADLINE_AFTER_PAYMENT_SENT = 'deadline_after_payment_sent';
