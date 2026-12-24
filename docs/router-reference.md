@@ -7,7 +7,7 @@ Use [setup and permissions](./agent-permissions.md) for first use. This page des
 - [Request tool](#request-tool): browse, inspect and execute.
 - [Your settings](#your-settings): prefer, only, block, reset, speed and automatic use.
 - [Your own accounts](#your-own-accounts): connect, disconnect, status and usage.
-- [Routing fees and accounting](#routing-fees-and-accounting): limits, deposits and approval.
+- [Routing fees and accounting](#routing-fees-and-accounting): limits, deposits, refunds and approval.
 - [Direct payments](#direct-payments): pay a specific endpoint with consent.
 - [Jobs, files and records](#jobs-files-and-records): polling and saved results.
 - [Host integration](#host-integration): Claude Code and Codex differences.
@@ -102,16 +102,17 @@ Every routing call carries the saved rules, and the file is reread on every call
 
 An offer is free. EverVerb charges 5% of the estimated tool cost to route a paid run, in USDC on Base. The CLI checks the fee and the provider's maximum together against your spend limits. It checks the provider's price against the service spec too. If the quoted fee exceeds your limit, the CLI never substitutes the router's fixed $0.003 quote. It uses that quote only when the answer has none of its own. A router that predates routed operations can still charge for an offer on its paid route.
 
-EverVerb pays routing fees from a routing balance. It normally tops up that balance from your wallet when its MCP server starts or the balance falls below $0.003. With `router.enabled false` there is no startup top-up. A paid call waits for a top-up in progress up to its deadline. If a run needs more credit, it carries its own deposit and leaves room for the services you chose.
+Small routing fees come from a prepaid balance. EverVerb moves $0.05 from your wallet to it when it runs low. That money stays yours until a fee uses it, and only the fee counts toward your limits. `eververb refund` returns what is left. It is never spent on a provider call.
 
-- **Target.** The suggested deposit is normally $0.05. It can grow to cover a larger fee. Every deposit must fit your per-call limit and remaining daily budget, even for an approved run.
-- **Daily budget.** For an automatic run, EverVerb subtracts the total of the quoted service maximums from the remaining budget before sizing and authorizing the deposit. Services you explicitly approved are outside the automatic budget.
-- **Wallet.** The deposit leaves at least $0.01 in your wallet, or the total quoted service maximum if higher. A wallet with at least $0.10 and enough for both the target and this reserve deposits the target. Otherwise EverVerb aims for $0.01 or the shortfall for the current fee, whichever is higher, within the target and available funds above the reserve.
-- **Skip.** If the required deposit would exceed these limits or use the reserve, EverVerb skips the call before signing. A balance read that fails or runs late does the same, with no warning, since nothing failed and nothing was paid. The next answer is still asked for. When the facilitator finds the wallet short as it verifies a deposit, that call gets no route, the wallet is reported as too low, and EverVerb does not retry.
+EverVerb tops the balance up when its MCP server starts or the balance falls below $0.003, and after a run's services are paid. With `router.enabled false` there is no startup top-up. A paid call waits for a top-up in progress up to its deadline. If a run needs more credit, it carries its own deposit.
 
-A deposit meets your automatic limits (per-call limit, daily budget, creator allowlist) before it is signed and counts against automatic spending once, from the moment it is sent. Fees drawn from it do not count against the daily budget again, but each fee still obeys the per-payment policy and the creator allowlist, and a zero daily budget stops automatic fees even from a funded routing balance. An answered 4xx or 5xx releases the deposit's count, because the server settles nothing on those. An unanswered request does not release it and does not prove that no money moved. Unused routing funds stay yours and pay later routing fees, never provider calls.
+- **Size.** A deposit is normally $0.05. It grows only to cover a larger fee. A wallet under $0.10 moves $0.01, or the shortfall of the current fee, and keeps at least $0.01. A run keeps its total quoted service maximum in the wallet.
+- **Limits.** A deposit is not spending, so it meets no limit. With a per-call limit or a daily budget of 0, no automatic top-up starts. A run you approved then deposits only what its fee lacks.
+- **Wallet.** Before the fee of a run is paid, the wallet must hold the service maximum, and whatever the routing balance lacks of the fee. If it does not, nothing is paid. A balance read that fails or runs late stops only a call that needs a deposit, with no warning, since nothing was paid. When the facilitator finds the wallet short as it verifies a deposit, that call gets no route, the wallet is reported as too low, and EverVerb does not retry.
 
-Offers show no fee. `eververb balance` shows the lifetime routing cost beside the funds set aside, and `eververb status --json` shows the routing credit and the lifetime cost. The lifetime cost is the deposits sent less the credit they still hold, estimated locally; it is separate from today's spend. An install whose limits were approved before these terms is told them once, on its first routing call after the update. No limit changes.
+Each fee counts toward your per-call limit and daily budget from the moment it is sent, and obeys the creator allowlist. A run's fee and service maximum are checked and held as one payment, so two calls at one time cannot use the same room. An answer that shows no fee was taken (a 4xx or 5xx, or a settlement of $0) gives the count back. A lost answer keeps it, and does not prove that no money moved.
+
+Offers show no fee. `eververb balance` shows the routing cost beside the funds set aside, and `eververb status --json` shows the routing credit and that cost. The cost is the deposits sent less the credit they still hold, estimated locally from the channel records on this machine; it is separate from today's spend, and it starts over after `eververb refund` removes a record. An install whose limits were approved before these terms is told them once, on its first routing call after the update. No limit changes.
 
 ### Whole-call limits
 

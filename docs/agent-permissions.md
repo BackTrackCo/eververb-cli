@@ -46,7 +46,7 @@ Ordinary spending defaults apply before any answer. Explicit amount flags replac
 
 Changing global limits is a normal config write: the CLI does not distinguish a person from an agent. Your host's permissions and filesystem access protect those writes. Authorize limit changes deliberately; the request tool itself cannot raise them.
 
-EverVerb charges 5% of the estimated tool cost to route a paid run. A routing top-up can grow to cover the fee, up to your per-call limit and remaining daily budget. It counts toward automatic spending once. Fees paid from routing credit still respect your per-call limit and do not use daily funds a second time. Unused credit remains yours. [How a deposit is sized and counted →](./router-reference.md#routing-fee-and-deposit)
+EverVerb charges 5% of the estimated tool cost to route a paid run. Small routing fees come from a prepaid balance. EverVerb moves $0.05 from your wallet to it when it runs low. That money stays yours until a fee uses it, and only the fee counts toward your limits, together with the tool price. A limit of 0 stops the top-up, and the wallet must hold the service maximum before a fee is paid. `eververb refund` returns what is left. [How a deposit is sized →](./router-reference.md#routing-fee-and-deposit)
 
 A call over its automatic allowance pays nothing and returns `needs_approval`. Claude Code offers a host-enforced approval prompt for that exact quote; an approved call is manual spending outside the automatic budget, still bounded by the balance, and does not change your limits. Codex and other hosts without that prompt refuse the call.
 

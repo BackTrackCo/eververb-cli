@@ -6,19 +6,19 @@ import { PRIVATE } from './store-files';
 
 /**
  * The first routing call after an upgrade tells the person the new fee terms
- * in the hook's `systemMessage` or the request tool's summary. The old
- * per-answer notice predates removal of the fixed cap. Limits stay unchanged.
- * Install records anyone who approved limits on the new terms as told.
+ * in the hook's `systemMessage` or the request tool's summary. The limits
+ * stay as the person set them; what counts toward them changed. Install
+ * records anyone who approved limits on the new terms as told.
  *
  * One file per terms id under `<dataDir>/router/terms`, made with an exclusive
  * create, so two legs at once tell it once between them.
  */
 
 /** The terms this build states; new terms get a new id. */
-const TERMS_ID = 'routing-spend-limits';
+const TERMS_ID = 'routing-fee-in-limits';
 
 /** What the person is told once about the changed routing terms. */
-export const TERMS_CHANGED_SENTENCE = `Routing fees are ${ROUTING_FEE_PERCENT}% of the estimated tool cost. Your spend limits still apply. EverVerb no longer sets a separate fee cap.`;
+export const TERMS_CHANGED_SENTENCE = `The routing fee is ${ROUTING_FEE_PERCENT}% of the estimated tool cost. It counts toward your spend limits together with the tool price.`;
 
 function marker(dataDir: string): string {
   return join(dataDir, 'router', 'terms', TERMS_ID);

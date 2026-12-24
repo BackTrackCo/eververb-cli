@@ -152,7 +152,7 @@ const INSTRUCTIONS =
   'Run it with `{operation, input}`. ' +
   `${SCOPE_RULE} Call it alone and wait for its result. Routing fees and tool charges paid from the EverVerb balance ` +
   'follow the user’s spend limits. Connected-account tools bill that account’s plan. ' +
-  'Routing top-ups count once, when sent. A call whose total is over the per-call limit or remaining daily budget pays ' +
+  'Your limits cover the total of a call, the routing fee included. A call whose total is over the per-call limit or remaining daily budget pays ' +
   'nothing and returns `needs_approval` with what it costs; its `nextStep` says ' +
   'what follows. When the user asks to add funds to EverVerb, run `eververb fund 5` (or the ' +
   'amount they name). When the user has a promo or event code, run `eververb fund` and tell ' +

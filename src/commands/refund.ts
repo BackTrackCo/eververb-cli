@@ -2,9 +2,10 @@ import type { Hex } from 'viem';
 import { CliError } from '../lib/errors';
 import { toMoney } from '../lib/money';
 import { resolveContextSettings } from '../lib/settings';
-import { resolveWalletProvider } from '../lib/wallet';
+import { describeWallet, resolveWalletProvider } from '../lib/wallet';
 import type { WalletProvider } from '../lib/wallet/provider';
 import type { CommandContext, CommandResult } from '../context';
+import { channelCredit } from '../router/channel-credit';
 import { BatchSeller } from '../router/neon-seller';
 import { NeonRefunds, type ChannelEntry, type WithdrawChain } from '../router/neon-refund';
 import { withdrawChain } from '../router/neon-withdraw';
@@ -49,6 +50,16 @@ function routingLines(routing: RoutingRefund): string[] {
   return [
     `✗ Routing fees: not refunded yet${routing.note ? ` (${routing.note})` : ''}. Run \`eververb refund\` again.`,
   ];
+}
+
+async function holdsRoutingMoney(dataDir: string, provider: WalletProvider): Promise<boolean> {
+  try {
+    const { address } = await describeWallet(provider);
+    return (await channelCredit(dataDir, address)) > 0n;
+  } catch (error) {
+    if (error instanceof CliError && error.code === 'WALLET_MISSING') return false;
+    throw error;
+  }
 }
 
 /**
@@ -97,13 +108,16 @@ export async function runRefund(
     deps.chain ?? withdrawChain({ signer: await provider.getSigner(), rpcUrl: settings.rpcUrl });
   const channels = await refunds.retry(chain);
   const open = channels.filter((entry) => entry.state !== 'empty');
-  const routing = await refundRouting({
-    dataDir: ctx.dataDir,
-    baseUrl: settings.baseUrl,
-    signer: await provider.getSigner(),
-    readContract: deps.readContract ?? chainReader(settings.rpcUrl),
-    ...(deps.fetchImpl !== undefined ? { fetchImpl: deps.fetchImpl } : {}),
-  });
+  // The signer is asked for only where this wallet has routing money on record.
+  const routing: RoutingRefund = (await holdsRoutingMoney(ctx.dataDir, provider))
+    ? await refundRouting({
+        dataDir: ctx.dataDir,
+        baseUrl: settings.baseUrl,
+        signer: await provider.getSigner(),
+        readContract: deps.readContract ?? chainReader(settings.rpcUrl),
+        ...(deps.fetchImpl !== undefined ? { fetchImpl: deps.fetchImpl } : {}),
+      })
+    : { state: 'empty' };
   const routed = routingLines(routing);
   return {
     data: {

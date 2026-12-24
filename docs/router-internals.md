@@ -30,9 +30,9 @@ A refusal is asked about again with `{refused: <offer id>}`, the usual envelope 
 
 ## Routing deposits
 
-A routing call first asks without a payment, so a free answer can return while a top-up is in flight; a paid retry waits for that top-up within the call's deadline. Background top-ups use a `warm` call that settles at $0. A router without the `warm` form gets inline deposits.
+A routing call first asks without a payment, so a free answer can return while a top-up is in flight; a paid retry waits for that top-up within the call's deadline. Background top-ups use a `warm` call that settles at $0. A router without the `warm` form gets inline deposits. A deposit writes nothing to the spend ledger. A run's fee is counted under `routing-fee:<run>` as it is sent, and `eververb refund` asks the router for what no fee used with the SDK's cooperative refund.
 
-The balance lookup that sizes a deposit takes at most two seconds, inside the call's own deadline. With the built-in default RPC, it can fall back to PublicNode, then dRPC, within the same two seconds; an RPC you configured is the only one asked. Each is asked once. A fee that the routing balance already covers is paid without a balance read.
+The balance lookup that sizes a deposit takes at most two seconds, inside the call's own deadline. With the built-in default RPC, it can fall back to PublicNode, then dRPC, within the same two seconds; an RPC you configured is the only one asked. Each is asked once. A fee that the routing balance already covers is paid without a balance read, except a run's, which reads it once so that a wallet unable to pay the service pays no fee.
 
 The once-only notice of the routing terms is shared between the hook message and the request tool's result. Browsing, inspection and selected-tool calls neither show nor consume it.
 

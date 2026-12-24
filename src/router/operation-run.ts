@@ -61,11 +61,12 @@ import {
  *
  * 1. THE INPUT IS CHECKED against the read's input schema before any run is
  *    asked for. A wrong one sends nothing, and pays nothing.
- * 2. ONE QUOTE, BEFORE EITHER PAYMENT. The plan holds the EverVerb fee and the
+ * 2. ONE QUOTE, BEFORE EITHER PAYMENT. The plan is the routing fee and the
  *    service's allowed maximum, which meet `maxAutoSpend` and the daily budget
- *    together once. Over them, nothing is sent: the plan is kept as a quote
- *    for the person's yes (`approve`). The person is shown one estimated total
- *    and one maximum.
+ *    together once, and are held in the ledger in the same write until each
+ *    payment draws its own or the run ends. Over them, nothing is sent: the
+ *    plan is kept as a quote for the person's yes (`approve`). The person is
+ *    shown one estimated total and one maximum.
  * 3. A NEW RUN, EVERY CALL. The run id is picked here and stays inside the call.
  *    The paid route is asked for the run with the amounts the person approved;
  *    the payer pays the fee its 402 quotes, never more than the approved fee.
@@ -86,8 +87,9 @@ import {
  *    lost after the signature leaves the claim possibly paid, and only a
  *    person's yes on `approve` starts one new attempt under the same run, with
  *    a new claim and no new fee ({@link retryOperation}).
- * 5. THE RECEIPT shows the EverVerb fee and the service's payment on separate
- *    lines. No result, summary or error names the service's URL or host.
+ * 5. THE RECEIPT shows the total, then the routing fee and the service's
+ *    payment on separate lines. No result, summary or error names the service's
+ *    URL or host.
  *
  * Imported by `tool.ts` alone, so it stays in the request tool's chunk.
  */
@@ -841,7 +843,7 @@ interface AttemptInput {
   /** The claim key this attempt's one payment is held under: the run id, or
    *  a later attempt's own. */
   claim: string;
-  /** What the EverVerb fee of this run was, atomic, for the receipt. */
+  /** What the routing fee of this run was, atomic, for the receipt. */
   feePaid: bigint;
   settingsHash?: string;
   /** A later attempt under the same run: its number, for its request key. */
@@ -1243,7 +1245,7 @@ export async function runOperationQuoted(
 /**
  * ONE NEW ATTEMPT AT THE PROVIDER UNDER A RUN ALREADY PAID FOR, after a lost
  * reply and a person's yes. It runs from the stored run answer, pays no second
- * EverVerb fee, and holds its payment under a claim key of its own. A run past
+ * routing fee, and holds its payment under a claim key of its own. A run past
  * its 15 minutes is not run again: a new run pays the fee again.
  */
 export async function retryOperation(
@@ -1326,7 +1328,7 @@ interface Member {
 
 /**
  * A SET OF RUNS: every option of a compare group (`choice: "all"`), or takes of
- * one operation (`count`). One quote holds the sum of the EverVerb fees and each
+ * one operation (`count`). One quote holds the sum of the routing fees and each
  * provider's allowed maximum, and meets the limits as one plan. The router
  * serves one answer with a call per member and the sum of their fees; each
  * member is held to one provider payment under a claim of its own, with its

@@ -300,7 +300,7 @@ describe('several takes of one call', () => {
     const { fetchImpl, calls } = seller([], 0, ['1500000']);
     const result = await runRequestTool({ id: ID, input: INPUT, count: 2 }, deps(fetchImpl, auth));
     expect(result.envelope).toMatchObject({ status: 'failed', cost: ['provider price 0 USD'] });
-    expect(String(result.envelope.reason)).toContain("over this spec's $1 ceiling");
+    expect(String(result.envelope.reason)).toContain('higher than the approved $1');
     expect(auth.authorize).not.toHaveBeenCalled();
     expect(calls.filter((call) => call.paid)).toEqual([]);
     expect(await claims()).toEqual([]);

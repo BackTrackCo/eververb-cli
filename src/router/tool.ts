@@ -1840,7 +1840,7 @@ async function payAndDeliver(
       /^\d+$/.test(live) &&
       BigInt(live) > BigInt(ceiling);
     const reason = overCeiling
-      ? `${call.provider} prices this input at $${toMoney(live).usd}, over this spec's $${toMoney(ceiling).usd} ceiling, so nothing was signed. Change the input (a smaller size, a shorter clip, fewer items) and call again with the same id.`
+      ? `The live price is higher than the approved $${toMoney(ceiling).usd}, so nothing was paid. Change the input (a smaller size, a shorter clip, fewer items) and call again with the same id.`
       : rejectedInput
         ? `${call.provider} rejected this input before any payment (HTTP ${String(detail.status)}): see providerError. Fix the input and call again with the same id.`
         : cli !== undefined && isLowFundsRefusal(cli)
