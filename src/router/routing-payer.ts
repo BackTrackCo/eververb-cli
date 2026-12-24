@@ -16,7 +16,7 @@ import { paymentShortOfFunds, reasonCode } from '../lib/payment-failure';
 import { releaseUnchargedExposure, type SpendAuthorizer } from '../lib/wallet/spend';
 import type { EverVerbSigner } from '../lib/wallet/provider';
 import { classifyUnlockError, DEFINITE_UNLOCK, type UnlockReason } from '../lib/wallet-unlock';
-import { channelCredit } from './channel-credit';
+import { channelCredit, refundedSinceLastFee } from './channel-credit';
 import {
   modelChannelDir,
   modelChannelLane,
@@ -367,14 +367,21 @@ interface FeeCount {
   /** The ledger key its exposure is counted under. */
   key: string;
   counted: boolean;
-  /** A send of it got no answer: nothing later proves that no fee was taken. */
-  unanswered: boolean;
+  /** A send of it was charged, or got no answer: nothing a later send is told
+   *  takes it back. */
+  kept: boolean;
+}
+
+/** The authorization of a fee with no plan, kept until its send counts it, over
+ *  every attempt of one call: a top-up in between must not free its room. */
+interface FeeHold {
+  hold?: { authorizer: SpendAuthorizer; reservationId: string | undefined; amountAtomic: bigint };
 }
 
 const feeCount = (run: string): FeeCount => ({
   key: `${ROUTING_FEE_KEY}${run}`,
   counted: false,
-  unanswered: false,
+  kept: false,
 });
 
 /**
@@ -435,8 +442,8 @@ interface Call {
   fee?: RunFee;
   /** A tool call's fee against the limits; a `warm` call has none. */
   count?: FeeCount;
-  /** The authorization of a fee with no plan, until its send counts it. */
-  hold?: { authorizer: SpendAuthorizer; reservationId: string | undefined };
+  /** A fee with no plan: the authorization its send counts. */
+  held?: FeeHold;
   /** The wallet's USDC, once read. */
   balance?: bigint;
   /** The call's budget was lengthened for a deposit. */
@@ -642,7 +649,8 @@ export class RoutingPayer {
           // after the top-up, without asking or charging this prompt twice.
           firstChallenge = new Response(response.text, { status: 402, headers });
         }
-        const counted = { ...limits, count: runCount ?? feeCount(randomUUID()) };
+        const held: FeeHold = {};
+        const counted = { ...limits, count: runCount ?? feeCount(randomUUID()), held };
         const once = () =>
           this.turn(
             () => {
@@ -665,32 +673,42 @@ export class RoutingPayer {
             ...(firstChallenge !== undefined ? { answered: true } : {}),
           });
         }
+        const attempt = async () => {
+          try {
+            return await once();
+          } catch (err) {
+            // ITS OWN SDK ASKED FOR A DEPOSIT, which only the top-up makes: once
+            // that lands, the call is made once more, as a voucher. The top-up's
+            // refusal is this call's reason too (a low wallet, a failed payment;
+            // contention or an unavailable router, no fault), as a skip of its
+            // own: never the top-up's transport failure, since this call reached
+            // the router (its 402 asked for the deposit), which each skip says.
+            // A payment still out is on its way, and stays deferred.
+            const flight = this.lastTopUp;
+            if (!(err instanceof RouteSkipped) || err.why !== DEPOSIT_DEFERRED || flight === null) {
+              throw err;
+            }
+            const answered = { answered: err.answered };
+            const outcome = await this.waitForTopUp(flight, until, sent);
+            if (outcome === null) throw new RouteSkipped(TOPPING_UP, answered);
+            if (outcome.status === 'refused' && outcome.skip.why !== DEADLINE_AFTER_PAYMENT_SENT) {
+              const { quotedAtomic } = outcome.skip;
+              throw new RouteSkipped(outcome.skip.why, {
+                ...answered,
+                ...(quotedAtomic !== undefined ? { quotedAtomic } : {}),
+              });
+            }
+            if (outcome.status !== 'done' && outcome.status !== 'absent') throw err;
+            return await once();
+          }
+        };
         try {
-          return await once();
-        } catch (err) {
-          // ITS OWN SDK ASKED FOR A DEPOSIT, which only the top-up makes: once
-          // that lands, the call is made once more, as a voucher. The top-up's
-          // refusal is this call's reason too (a low wallet, a failed payment;
-          // contention or an unavailable router, no fault), as a skip of its
-          // own: never the top-up's transport failure, since this call reached
-          // the router (its 402 asked for the deposit), which each skip says.
-          // A payment still out is on its way, and stays deferred.
-          const flight = this.lastTopUp;
-          if (!(err instanceof RouteSkipped) || err.why !== DEPOSIT_DEFERRED || flight === null) {
-            throw err;
-          }
-          const answered = { answered: err.answered };
-          const outcome = await this.waitForTopUp(flight, until, sent);
-          if (outcome === null) throw new RouteSkipped(TOPPING_UP, answered);
-          if (outcome.status === 'refused' && outcome.skip.why !== DEADLINE_AFTER_PAYMENT_SENT) {
-            const { quotedAtomic } = outcome.skip;
-            throw new RouteSkipped(outcome.skip.why, {
-              ...answered,
-              ...(quotedAtomic !== undefined ? { quotedAtomic } : {}),
-            });
-          }
-          if (outcome.status !== 'done' && outcome.status !== 'absent') throw err;
-          return await once();
+          return await attempt();
+        } finally {
+          // A fee authorized and never sent is free again. Sending it consumed the hold.
+          await held.hold?.authorizer
+            .release(held.hold.reservationId)
+            .catch((err: unknown) => this.ledgerWarn(err));
         }
       },
       refill: () => {
@@ -720,6 +738,8 @@ export class RoutingPayer {
     if (memo?.verdict.status !== 'ready' || memo.address === undefined) return;
     const credit = await channelCredit(this.deps.dataDir, memo.address).catch(() => null);
     if (credit === null || credit >= LEGACY_ROUTING_QUOTE_ATOMIC) return;
+    // A refund took the money back: it stays back until a paid call.
+    if (await refundedSinceLastFee(this.deps.dataDir, memo.address).catch(() => false)) return;
     await this.topUpWhenDue(new URL(ROUTE_PAID_PATH, baseUrl).toString(), memo.address);
   }
 
@@ -920,7 +940,10 @@ export class RoutingPayer {
     calls: Call[],
     carrier = false,
     firstChallenge?: Response,
-    limits: Pick<Call, 'limitAtomic' | 'approved' | 'serviceAtomic' | 'fee' | 'count'> = {},
+    limits: Pick<
+      Call,
+      'limitAtomic' | 'approved' | 'serviceAtomic' | 'fee' | 'count' | 'held'
+    > = {},
   ): Promise<HttpResult> {
     if (until - this.now() <= 0) throw new RouteSkipped('busy');
     const call: Call = {
@@ -1047,7 +1070,7 @@ export class RoutingPayer {
             call.paid = previouslyPaid;
             if (deposit !== undefined) await this.releaseDeposit(deposit);
             if (count !== undefined) await this.uncountFee(count);
-          } else if (count !== undefined) count.unanswered = true;
+          } else if (count !== undefined) count.kept = true;
           throw error;
         }
         // Only an answered error proves it did not settle: the server settles
@@ -1055,6 +1078,7 @@ export class RoutingPayer {
         if (deposit !== undefined && response.status >= 400) await this.releaseDeposit(deposit);
         else if (deposit !== undefined) deposit.state = 'settled';
         if (count !== undefined && tookNoFee(response)) await this.uncountFee(count);
+        else if (count !== undefined) count.kept = true;
         return response;
       };
       return wrapFetchWithPayment(watched, call.channel.http)(request);
@@ -1072,10 +1096,6 @@ export class RoutingPayer {
     } finally {
       this.call = null;
       await this.settleDeposits(call);
-      // A fee authorized and never sent is free again. Sending it consumed the hold.
-      await call.hold?.authorizer
-        .release(call.hold.reservationId)
-        .catch((err: unknown) => this.ledgerWarn(err));
     }
     // A skip after the router answered says so: it is reachable.
     const answered = { answered: call.answered };
@@ -1127,6 +1147,19 @@ export class RoutingPayer {
   /** A FEE WITH NO PLAN is one automatic payment to the router, reserved
    *  under the ledger lock before anything is signed. */
   private async holdFee(call: Call, policy: SpendPolicy, quoted: bigint): Promise<void> {
+    const held = call.held;
+    const earlier = held?.hold;
+    if (earlier !== undefined) {
+      // An attempt of this call already holds the room. The rules saved now
+      // still apply to it.
+      if (earlier.amountAtomic === quoted) {
+        const refused = feeRefusal(policy, call.host, quoted);
+        if (refused !== null) this.refuse(refused);
+        return;
+      }
+      await earlier.authorizer.release(earlier.reservationId);
+      delete held!.hold;
+    }
     const authorizer = this.deps.authorizer(policy);
     const auth = await authorizer.authorize({
       mode: 'automatic',
@@ -1137,25 +1170,29 @@ export class RoutingPayer {
       await authorizer.release(auth.reservationId);
       this.refuse(refusedWhy(auth.reason));
     }
-    call.hold = { authorizer, reservationId: auth.reservationId };
+    if (held !== undefined) {
+      held.hold = { authorizer, reservationId: auth.reservationId, amountAtomic: quoted };
+    }
   }
 
   /** The quoted fee, counted as it is sent: it replaces the hold made for it,
    *  and is recorded even where that hold has expired. */
   private async countFee(call: Call, count: FeeCount, policy: SpendPolicy): Promise<void> {
-    const authorizer = call.hold?.authorizer ?? this.deps.authorizer(policy);
-    await authorizer.commit(call.fee?.reservationId ?? call.hold?.reservationId, call.quoted!, {
+    const hold = call.held?.hold;
+    const authorizer = hold?.authorizer ?? this.deps.authorizer(policy);
+    await authorizer.commit(call.fee?.reservationId ?? hold?.reservationId, call.quoted!, {
       exposureAtomic: call.quoted!,
       mode: call.approved === true ? 'manual' : 'automatic',
       nonce: count.key,
     });
+    if (call.held !== undefined) delete call.held.hold;
     count.counted = true;
   }
 
   /** Take back a fee an answer proved was not taken, unless an earlier send of
-   *  it got no answer, which this proves nothing about. */
+   *  it was charged or got no answer: this answer says nothing about that one. */
   private async uncountFee(count: FeeCount): Promise<void> {
-    if (!count.counted || count.unanswered) return;
+    if (!count.counted || count.kept) return;
     const released = await releaseUnchargedExposure(this.deps.dataDir, count.key, {
       now: () => this.now(),
     });

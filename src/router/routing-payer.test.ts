@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -386,6 +386,24 @@ describe('RoutingPayer', () => {
     expect(results.map(unpaidWhy).filter(Boolean)).toEqual(['budget_reached']);
     expect(router.deposits).toBe(1);
     expect(router.settledFees).toBe(1);
+    expect((await readSpendSummary(dir))?.committedAtomic).toBe(FLOOR.toString());
+    expect((await readSpendSummary(dir))?.reservations).toEqual([]);
+  });
+
+  it('keeps the fee held while the top-up that pays it is on its way', async () => {
+    const router = new FakeRouter();
+    let settle = () => {};
+    router.hold = new Promise<void>((resolve) => (settle = resolve));
+    const armed = new Promise<void>((resolve) => (router.onDelayArmed = resolve));
+    const p = payer(router, { policy_: { sessionBudgetAtomic: FLOOR } });
+    const running = routeOnce(p, router);
+    await armed;
+    // The call's own room is still taken, so no other call can use it now.
+    const held = (await readSpendSummary(dir))?.reservations.map((r) => r.amountAtomic);
+    router.hold = null;
+    settle();
+    expect(held).toEqual([FLOOR.toString()]);
+    expect(unpaidWhy(await running)).toBeUndefined();
     expect((await readSpendSummary(dir))?.committedAtomic).toBe(FLOOR.toString());
     expect((await readSpendSummary(dir))?.reservations).toEqual([]);
   });
@@ -811,6 +829,49 @@ describe('RoutingPayer', () => {
     await again.prewarm();
     await again.topUpIfLow(BASE);
     expect(router.log).toHaveLength(before + 2);
+  });
+
+  it('puts no money back at a session start after a refund, until a fee is paid again', async () => {
+    const router = new FakeRouter();
+    const p = payer(router);
+    expect((await routeOnce(p, router)).status).toBe('decided');
+    await p.idle();
+    // What a refund leaves: the channel holds what was charged, and says so.
+    const [name] = await channelFiles();
+    const path = join(payerDir(dir, wallet.address), 'client', name!);
+    const record = JSON.parse(await readFile(path, 'utf8')) as Record<string, string>;
+    const charged = record.chargedCumulativeAmount!;
+    await writeFile(
+      path,
+      JSON.stringify({
+        balance: charged,
+        chargedCumulativeAmount: charged,
+        totalClaimed: charged,
+        refundedAt: charged,
+      }),
+    );
+    for (const channel of router.channels.values()) channel.balance = channel.charged;
+
+    const next = payer(router);
+    await next.prewarm();
+    const before = router.log.length;
+    await next.topUpIfLow(BASE);
+    await next.idle();
+    expect(router.log).toHaveLength(before);
+    expect(router.deposits).toBe(1);
+
+    // A paid call funds the channel again, and so does a later session start.
+    expect((await routeOnce(next, router)).status).toBe('decided');
+    await next.idle();
+    expect(router.deposits).toBe(2);
+    for (const channel of router.channels.values()) channel.charged = channel.balance;
+    const spent = JSON.parse(await readFile(path, 'utf8')) as Record<string, string>;
+    await writeFile(path, JSON.stringify({ ...spent, chargedCumulativeAmount: spent.balance }));
+    const later = payer(router);
+    await later.prewarm();
+    await later.topUpIfLow(BASE);
+    await later.idle();
+    expect(router.deposits).toBe(3);
   });
 
   it('makes no start top-up for a wallet that cannot sign, and sends nothing', async () => {

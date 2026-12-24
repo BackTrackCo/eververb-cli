@@ -251,6 +251,37 @@ describe("a run's routing fee counts toward the limits once", () => {
     expect((await readSpendSummary(dir))!.exposures).toHaveLength(1);
   });
 
+  it('keeps a charged fee when a later send of the run is refused', async () => {
+    const fake = new FakeRouter({ amount: '750' });
+    const payer = new RoutingPayer(payerDeps(fake, dir, wallet));
+    // A first run funds the channel, so the run below pays with a voucher.
+    await send(runRoute(payer, 750n, { run: 'run-before' }), fake);
+    await payer.idle();
+    let answerFirst = () => {};
+    const slow = new Promise<void>((resolve) => (answerFirst = resolve));
+    const through = onPaid(fake, async (request, paid) => {
+      if (paid > 1) return new Response('{}', { status: 503 });
+      const answer = await fake.fetch(request);
+      await slow;
+      return answer;
+    });
+    const route = runRoute(payer, 750n);
+    const go = (timeoutMs: number) =>
+      route.send(`${BASE}${ROUTE_PAID_PATH}`, {
+        method: 'POST',
+        timeoutMs,
+        jsonBody: { schemaVersion: 1, operation: 'x', run: 'r' },
+        fetchImpl: through,
+      });
+    await expect(go(500)).rejects.toBeInstanceOf(RouteSkipped);
+    const second = go(5_000).catch(() => undefined);
+    answerFirst();
+    await second;
+    await payer.idle();
+    expect(fake.settledFees).toBe(2);
+    expect(await counted()).toBe('1500');
+  });
+
   it.each<[string, () => Promise<Response>]>([
     ['a 4xx', async () => new Response('{}', { status: 400 })],
     ['a 5xx', async () => new Response('{}', { status: 503 })],
