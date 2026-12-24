@@ -42,8 +42,12 @@ const OPTION: PaymentRequirements = {
 };
 
 let dir: string;
+/** What the chain says the routing channel holds, `[balance, totalClaimed]`;
+ *  null for a chain that cannot be read. */
+let onChain: [bigint, bigint] | null;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'eververb-refund-'));
+  onChain = [0n, 0n];
 });
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
@@ -66,6 +70,7 @@ async function fundedChannel(balance = '50000'): Promise<`0x${string}`> {
   const scheme = new BatchSettlementEvmScheme(wallet);
   const id = computeChannelId(scheme.buildChannelConfig(OPTION), 'eip155:8453');
   await storage().set(id.toLowerCase(), { balance, chargedCumulativeAmount: '10000' });
+  onChain = [BigInt(balance), 0n];
   return id.toLowerCase() as `0x${string}`;
 }
 
@@ -148,7 +153,8 @@ async function refund(fetchImpl: typeof fetch, channels: ChannelEntry[] = []) {
     provider: testWalletProvider(testSigner(wallet)),
     fetchImpl,
     readContract: async () => {
-      throw new Error('no chain in a test');
+      if (onChain === null) throw new Error('the RPC did not answer');
+      return onChain;
     },
   });
 }
@@ -157,7 +163,7 @@ const routing = (result: Awaited<ReturnType<typeof runRefund>>) =>
   (result.data as { routing: Record<string, unknown> }).routing;
 
 describe('the routing part of `eververb refund`', () => {
-  it('returns what is left of the routing channel, and drops its record', async () => {
+  it('returns what is left of the routing channel, and marks its record', async () => {
     const id = await fundedChannel();
     const { fetchImpl, sent } = router(refunded);
     const result = await refund(fetchImpl);
@@ -183,7 +189,13 @@ describe('the routing part of `eververb refund`', () => {
       },
     });
     expect(sent[1]!.payment!.payload).not.toHaveProperty('amount');
-    expect(await storage().get(id)).toBeUndefined();
+    // What the channel holds now, marked so that no session start funds it again.
+    expect(await storage().get(id)).toEqual({
+      balance: '10000',
+      chargedCumulativeAmount: '10000',
+      totalClaimed: '10000',
+      refundedAt: '10000',
+    });
     // A refund is not spend.
     expect(await readSpendSummary(dir)).toBeNull();
   });
@@ -191,13 +203,84 @@ describe('the routing part of `eververb refund`', () => {
   it.each([
     ['no channel record', undefined],
     ['a channel with nothing left', '10000'],
-  ])('asks nothing with %s', async (_label, balance) => {
+  ])('says nothing is left only once the chain shows it, with %s', async (_label, balance) => {
     if (balance !== undefined) await fundedChannel(balance);
     const { fetchImpl, sent } = router(refunded);
     const result = await refund(fetchImpl);
     expect(routing(result)).toEqual({ state: 'empty' });
     expect(result.humanLines).toEqual(['  No Neon channel is on record.']);
-    expect(sent).toEqual([]);
+    // The probe for the terms, and nothing signed.
+    expect(sent.map((s) => s.signIn)).toEqual([false]);
+  });
+
+  it.each([
+    ['no record on this machine', undefined],
+    ['a deposit whose answer was lost', '10000'],
+  ])('returns money the chain holds, with %s', async (_label, balance) => {
+    if (balance !== undefined) await fundedChannel(balance);
+    onChain = [60_000n, 10_000n];
+    const { fetchImpl, sent } = router(refunded);
+    expect(routing(await refund(fetchImpl))).toMatchObject({ state: 'refunded' });
+    expect(sent[1]!.payment!.payload).toMatchObject({
+      type: 'refund',
+      voucher: { maxClaimableAmount: '10000' },
+    });
+  });
+
+  it('does not call it empty when the chain cannot be read', async () => {
+    onChain = null;
+    const { fetchImpl, sent } = router(refunded);
+    const result = await refund(fetchImpl);
+    expect(routing(result)).toMatchObject({
+      state: 'failed',
+      note: expect.stringContaining('the RPC did not answer'),
+    });
+    expect(sent.map((s) => s.signIn)).toEqual([false]);
+  });
+
+  it('returns the routing money when the Neon part fails, and says both', async () => {
+    await fundedChannel();
+    const broken = {
+      retry: async () => {
+        throw new Error('the Neon journal is unreadable');
+      },
+    } as unknown as NeonRefunds;
+    const result = await runRefund(ctx(), {
+      refunds: broken,
+      chain: {} as never,
+      provider: testWalletProvider(testSigner(wallet)),
+      fetchImpl: router(refunded).fetchImpl,
+      readContract: async () => onChain,
+    });
+    expect(routing(result)).toMatchObject({ state: 'refunded' });
+    expect(result.data).toMatchObject({ channelsError: 'the Neon journal is unreadable' });
+    expect(result.humanLines).toContain(
+      '✗ Neon channels: not refunded yet (the Neon journal is unreadable). Run `eververb refund` again.',
+    );
+  });
+
+  it('reports the Neon refund when the routing part fails', async () => {
+    const entry = {
+      key: 'k',
+      terms: { url: 'https://seller.example.test/v1' },
+      state: 'refunded',
+      refundedAtomic: '250000',
+    } as unknown as ChannelEntry;
+    const provider = testWalletProvider(testSigner(wallet));
+    const result = await runRefund(ctx(), {
+      refunds: neon([entry]),
+      chain: {} as never,
+      provider: {
+        ...provider,
+        getSigner: async () => {
+          throw new Error('the wallet would not unlock');
+        },
+      },
+      fetchImpl: router(refunded).fetchImpl,
+      readContract: async () => onChain,
+    });
+    expect(routing(result)).toEqual({ state: 'failed', note: 'the wallet would not unlock' });
+    expect(result.humanLines).toContain('● seller.example.test: refunded $0.25 to your wallet');
   });
 
   it('keeps the record when the router refuses the refund', async () => {

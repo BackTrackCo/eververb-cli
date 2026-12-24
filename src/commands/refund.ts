@@ -2,10 +2,9 @@ import type { Hex } from 'viem';
 import { CliError } from '../lib/errors';
 import { toMoney } from '../lib/money';
 import { resolveContextSettings } from '../lib/settings';
-import { describeWallet, resolveWalletProvider } from '../lib/wallet';
+import { resolveWalletProvider } from '../lib/wallet';
 import type { WalletProvider } from '../lib/wallet/provider';
 import type { CommandContext, CommandResult } from '../context';
-import { channelCredit } from '../router/channel-credit';
 import { BatchSeller } from '../router/neon-seller';
 import { NeonRefunds, type ChannelEntry, type WithdrawChain } from '../router/neon-refund';
 import { withdrawChain } from '../router/neon-withdraw';
@@ -52,13 +51,15 @@ function routingLines(routing: RoutingRefund): string[] {
   ];
 }
 
-async function holdsRoutingMoney(dataDir: string, provider: WalletProvider): Promise<boolean> {
+/** One part of the refund, which fails by itself. */
+async function part<T>(
+  run: () => Promise<T>,
+): Promise<{ ok: true; value: T } | { ok: false; error: unknown; note: string }> {
   try {
-    const { address } = await describeWallet(provider);
-    return (await channelCredit(dataDir, address)) > 0n;
+    return { ok: true, value: await run() };
   } catch (error) {
-    if (error instanceof CliError && error.code === 'WALLET_MISSING') return false;
-    throw error;
+    const note = error instanceof Error ? error.message : String(error);
+    return { ok: false, error, note: note.slice(0, 400) };
   }
 }
 
@@ -104,20 +105,26 @@ export async function runRefund(
           readContract: chainReader(settings.rpcUrl),
         }),
     });
-  const chain =
-    deps.chain ?? withdrawChain({ signer: await provider.getSigner(), rpcUrl: settings.rpcUrl });
-  const channels = await refunds.retry(chain);
+  // Both parts need the signer: it is read once.
+  let reading: ReturnType<WalletProvider['getSigner']> | undefined;
+  const signer = () => (reading ??= provider.getSigner());
+  const neon = await part(async () =>
+    refunds.retry(deps.chain ?? withdrawChain({ signer: await signer(), rpcUrl: settings.rpcUrl })),
+  );
+  const asked = await part(async () =>
+    refundRouting({
+      dataDir: ctx.dataDir,
+      baseUrl: settings.baseUrl,
+      signer: await signer(),
+      readContract: deps.readContract ?? chainReader(settings.rpcUrl),
+      ...(deps.fetchImpl !== undefined ? { fetchImpl: deps.fetchImpl } : {}),
+    }),
+  );
+  // Neither part could ask anything, as with no wallet: the command fails with its fix.
+  if (!neon.ok && !asked.ok) throw neon.error;
+  const channels = neon.ok ? neon.value : [];
   const open = channels.filter((entry) => entry.state !== 'empty');
-  // The signer is asked for only where this wallet has routing money on record.
-  const routing: RoutingRefund = (await holdsRoutingMoney(ctx.dataDir, provider))
-    ? await refundRouting({
-        dataDir: ctx.dataDir,
-        baseUrl: settings.baseUrl,
-        signer: await provider.getSigner(),
-        readContract: deps.readContract ?? chainReader(settings.rpcUrl),
-        ...(deps.fetchImpl !== undefined ? { fetchImpl: deps.fetchImpl } : {}),
-      })
-    : { state: 'empty' };
+  const routing: RoutingRefund = asked.ok ? asked.value : { state: 'failed', note: asked.note };
   const routed = routingLines(routing);
   return {
     data: {
@@ -136,15 +143,18 @@ export async function runRefund(
         ...(entry.withdrawal ? { withdrawal: entry.withdrawal } : {}),
         ...(entry.note ? { note: entry.note } : {}),
       })),
+      ...(neon.ok ? {} : { channelsError: neon.note }),
       routing: { ...routing },
     },
     humanLines: [
       ...routed,
-      ...(channels.length > 0
-        ? (open.length > 0 ? open : channels).map(line)
-        : routed.length > 0
-          ? []
-          : ['  No Neon channel is on record.']),
+      ...(!neon.ok
+        ? [`✗ Neon channels: not refunded yet (${neon.note}). Run \`eververb refund\` again.`]
+        : channels.length > 0
+          ? (open.length > 0 ? open : channels).map(line)
+          : routed.length > 0
+            ? []
+            : ['  No Neon channel is on record.']),
     ],
   };
 }
