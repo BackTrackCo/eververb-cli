@@ -1446,14 +1446,9 @@ export interface DecisionDeps {
  *  transport failure it carries in `unreached`. */
 export interface DecisionRoute {
   send: (url: string, options: HttpRequestOptions) => Promise<HttpResult>;
-  /** What this route's own calls deposited into the routing channel and the
-   *  router took (only on a router with no `warm` form), 0n for none: the
-   *  caller says so once, where it is read. */
-  deposited?: () => bigint;
-  /** What the payer's background top-ups deposited since this was last
-   *  read, 0n for none, and taken by the read. Only a hook leg reads it, so
-   *  the person is told, in its `systemMessage`. */
-  toppedUp?: () => bigint;
+  /** A run's caller says its services are paid: a routing channel left low by
+   *  this route's fee is topped up now, never between the fee and a service. */
+  refill?: () => void;
   /** The most recent call completed a signed routing payment successfully.
    *  Free answers, background top-ups and payments still settling do not count. */
   paid?: () => boolean;

@@ -681,6 +681,7 @@ async function executePay(
     creator: host,
     ...(maxPriceAtomic !== undefined ? { maxPriceAtomic } : {}),
     ...(args.requestKey !== undefined ? { requestKey: args.requestKey } : {}),
+    ...(slot?.reservationId !== undefined ? { reservationId: slot.reservationId } : {}),
     yes: args.yes === true || approved,
     ...(deps.confirm !== undefined ? { confirm: deps.confirm } : {}),
     payeeLabel: `${sanitizeForTerminal(url)}${via}; recipient ${sanitizeForTerminal(effectiveRequirement.payTo)}, ${sanitizeForTerminal(effectiveRequirement.network)} / ${sanitizeForTerminal(effectiveRequirement.asset)}`,

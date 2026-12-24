@@ -35,7 +35,7 @@ import {
 import { accountLacks } from './accounts/presence';
 import { keepDecided, takeDecided, type Decided } from './decided';
 import { canSign, type SignVerdict } from './eligibility';
-import { depositSentence, unpaidSentence, type RouteFor } from './fee';
+import { unpaidSentence, type RouteFor } from './fee';
 import { termsNotice } from './terms-notice';
 import { noticeCleared, noticeFor } from './notice-markers';
 import { agentFixFor } from './wallet-reasons';
@@ -2039,11 +2039,6 @@ async function decide(
     const terms = await termsNotice(deps.dataDir);
     if (terms !== null) deps.notice(terms);
   }
-  // A deposit sets funds aside; the user would otherwise see it only as spend.
-  // A background top-up's is said here alone, never in a tool's result, so the
-  // person reads it.
-  const deposited = (route?.deposited?.() ?? 0n) + (route?.toppedUp?.() ?? 0n);
-  if (deposited > 0n) deps.notice?.(depositSentence(deposited));
   if (outcome.status === 'skipped') {
     // The router answered (its 402, say) before the skip: it is reachable.
     if (outcome.answered === true) await clearRouterMemo(deps.dataDir, 'unreachable', baseUrl);

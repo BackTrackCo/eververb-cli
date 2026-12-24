@@ -69,61 +69,39 @@ function input(over: Partial<EligibilityInput> = {}): EligibilityInput {
     provider: fakeProvider(),
     readBalance: async () => CHANNEL_DEPOSIT_ATOMIC,
     readCredit: async () => 0n,
-    readSpent: async () => 0n,
     ...over,
   };
 }
 
 describe('checkEligibility', () => {
-  it.each<[string, bigint, bigint, string]>([
-    ['$0.21 wallet, room for its $0.05', 210_000n, 50_000n, 'ready'],
-    ['$0.21 wallet, room for a smaller top-up', 210_000n, 49_999n, 'ready'],
-    ['$0.50 wallet, room for just the quote', 500_000n, 3_000n, 'ready'],
-    ['$0.50 wallet, room one unit short', 500_000n, 2_999n, 'blocked'],
-    ['no daily room', 250_000n, 0n, 'blocked'],
-  ])(
-    'evaluates the deposit the wallet signs against the daily room: %s',
-    async (_label, balance, room, status) => {
-      await writeWallet();
-      const e = await checkEligibility(
-        input({
-          provider: fakeProvider({ verify: async () => verified('keychain') }),
-          readBalance: async () => balance,
-          policy: { ...POLICY, sessionBudgetAtomic: 500_000n },
-          readSpent: async () => 500_000n - room,
-        }),
-      );
-      expect(e.canPayRouting.status).toBe(status);
-      if (status === 'blocked') expect(e.canPayRouting).toMatchObject({ reason: 'budget_reached' });
-    },
-  );
-
-  it.each([
-    // The fee is $0.30. Only a deposit spends new daily room.
-    [300_000n, 0n, 300_000n, 'ready'],
-    [300_000n, 50_000n, 250_000n, 'ready'],
-    [300_000n, 50_000n, 249_999n, 'budget_reached'],
-    [300_000n, 300_000n, 0n, 'ready'],
-    [299_999n, 300_000n, 0n, 'limit_below_deposit'],
-  ] as const)(
-    'checks a live quote with limit %s, credit %s and room %s',
-    async (limit, credit, room, expected) => {
-      await writeWallet();
-      const e = await checkEligibility(
-        input({
-          quoteAtomic: 300_000n,
-          provider: fakeProvider({ verify: async () => verified('keychain') }),
-          readBalance: async () => 500_000n,
-          readCredit: async () => credit,
-          readSpent: async () => 500_000n - room,
-          policy: { ...POLICY, maxAutoSpendAtomic: limit, sessionBudgetAtomic: 500_000n },
-        }),
-      );
-      expect(e.canPayRouting).toMatchObject(
-        expected === 'ready' ? { status: 'ready' } : { status: 'blocked', reason: expected },
-      );
-    },
-  );
+  // A deposit is the user's own money set aside: it meets neither limit. The
+  // fee meets the per-call limit, and a limit of 0.
+  it.each<[string, Partial<SpendPolicy>, bigint, string]>([
+    ['a daily budget smaller than a deposit', { sessionBudgetAtomic: 2_999n }, 0n, 'ready'],
+    ['a daily budget of 0', { sessionBudgetAtomic: 0n }, 0n, 'budget_reached'],
+    ['a per-call limit of 0', { maxAutoSpendAtomic: 0n }, 0n, 'limit_below_deposit'],
+    ['a per-call limit of the fee', { maxAutoSpendAtomic: 300_000n }, 0n, 'ready'],
+    [
+      'a per-call limit under the fee',
+      { maxAutoSpendAtomic: 299_999n },
+      300_000n,
+      'limit_below_deposit',
+    ],
+  ])('checks a live quote of $0.30 under %s', async (_label, limits, credit, expected) => {
+    await writeWallet();
+    const e = await checkEligibility(
+      input({
+        quoteAtomic: 300_000n,
+        provider: fakeProvider({ verify: async () => verified('keychain') }),
+        readBalance: async () => 500_000n,
+        readCredit: async () => credit,
+        policy: { ...POLICY, ...limits },
+      }),
+    );
+    expect(e.canPayRouting).toMatchObject(
+      expected === 'ready' ? { status: 'ready' } : { status: 'blocked', reason: expected },
+    );
+  });
 
   it('a wallet unable to cover the fee above its liquid reserve is wallet_low', async () => {
     await writeWallet();
@@ -240,7 +218,7 @@ describe('checkEligibility', () => {
     expect(e.balanceAtomic).toBe(CHANNEL_DEPOSIT_ATOMIC);
   });
 
-  it('failing balance, credit and ledger reads give nulls, not a rejection', async () => {
+  it('failing balance and credit reads give nulls, not a rejection', async () => {
     await writeWallet();
     const e = await checkEligibility(
       input({
@@ -250,9 +228,6 @@ describe('checkEligibility', () => {
         },
         readCredit: async () => {
           throw new Error('fs');
-        },
-        readSpent: async () => {
-          throw new Error('ledger');
         },
       }),
     );

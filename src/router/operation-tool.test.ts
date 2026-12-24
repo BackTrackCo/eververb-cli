@@ -44,8 +44,10 @@ const OFFER_ID = '0195f3a1-6c4d-7a2b-9e10-5f6a7b8c9d01';
 
 let dir: string;
 let allowlist: string[] = [];
+let budget = 5_000_000n;
 beforeEach(async () => {
   allowlist = [];
+  budget = 5_000_000n;
   dir = await mkdtemp(join(tmpdir(), 'router-operation-'));
   await mkdir(join(dir, '.git'));
   await writeFile(
@@ -175,6 +177,8 @@ interface Answer {
   offerExtra?: Record<string, unknown>;
   /** The members a `choice: "all"` or `count` run is served as. */
   set?: { key?: string; spec: Record<string, unknown> }[];
+  /** How many takes of a count the router serves, when fewer than asked. */
+  served?: number;
   /** The router refuses the run, at $0, with this code. */
   noRun?: string;
   /** Other operations, by id, each with its own read. */
@@ -268,7 +272,10 @@ class Stub {
       if (this.answer.set !== undefined && (body?.choice === 'all' || body?.count !== undefined)) {
         const members =
           body?.count !== undefined
-            ? Array.from({ length: Number(body.count) }, () => this.answer.set![0]!)
+            ? Array.from(
+                { length: this.answer.served ?? Number(body.count) },
+                () => this.answer.set![0]!,
+              )
             : this.answer.set;
         this.feePayments += 1;
         this.runs.set(run, { settled: true });
@@ -352,6 +359,8 @@ function deps(
     limits: (bigint | undefined)[];
     services: (bigint | undefined)[];
     approved: (boolean | undefined)[];
+    /** The service requests made by the time each refill was asked for. */
+    refills: number[];
   };
 } {
   const routed = {
@@ -359,10 +368,11 @@ function deps(
     limits: [] as (bigint | undefined)[],
     services: [] as (bigint | undefined)[],
     approved: [] as (boolean | undefined)[],
+    refills: [] as number[],
   };
   const open = resolveSpendAuthorizer(ctx(), {
     maxAutoSpendAtomic: 250_000n,
-    sessionBudgetAtomic: 5_000_000n,
+    sessionBudgetAtomic: budget,
     allowlistCreators: [],
   } as never);
   // A person's creator allowlist refuses every host it does not name.
@@ -398,7 +408,10 @@ function deps(
         routed.sent += 1;
         return httpRequest(url, { ...options, fetchImpl: stub.fetch });
       };
-      return { send: route !== undefined ? route(send) : send };
+      return {
+        send: route !== undefined ? route(send) : send,
+        refill: () => routed.refills.push(stub.serviceRequests()),
+      };
     },
     ...over,
     routed,
@@ -630,6 +643,127 @@ describe('one quote for both payments', () => {
     const d = deps(stub);
     await runRequestTool({ operation: OP, input: INPUT }, d);
     expect(d.routed.approved).toEqual([false]);
+  });
+});
+
+/** A daily budget of exactly `atomic`, in the file and in the authorizer the service pays with. */
+async function dailyBudget(atomic: bigint): Promise<void> {
+  budget = atomic;
+  await writeFile(
+    join(dir, 'config.json'),
+    JSON.stringify({ maxAutoSpend: '250000', sessionBudget: atomic.toString() }),
+  );
+}
+
+const ledgerFile = async () => JSON.parse(await readFile(join(dir, 'spend.json'), 'utf8'));
+
+describe('a run holds its whole plan', () => {
+  it('pays its service within a budget of exactly the plan total, and counts the live price', async () => {
+    // The fee of 250 and the service maximum of 5500: nothing is left over.
+    await dailyBudget(5750n);
+    const stub = new Stub({ lead: SPEC_A() }, [A]);
+    const result = await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
+    expect(result.envelope).toMatchObject({ status: 'fulfilled' });
+    expect((await ledgerFile()).committedAtomic).toBe('5000');
+  });
+});
+
+describe('a hold that no payment used', () => {
+  const holds = async () => (await ledgerFile()).reservations;
+
+  it('is freed when the router refuses the run', async () => {
+    const stub = new Stub({ lead: SPEC_A(), noRun: 'no_service' }, [A]);
+    const result = await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
+    expect(result.envelope).toMatchObject({ status: 'native' });
+    expect(await holds()).toEqual([]);
+  });
+
+  it('is freed when the service behind the operation wants other fields', async () => {
+    const lead = serviceSpec(SERVICE_A, PAYEE_A, 'service-a', {
+      input: {
+        type: 'object',
+        properties: { handle: { type: 'string' } },
+        required: ['handle'],
+        additionalProperties: false,
+      },
+    });
+    const stub = new Stub({ lead }, [A]);
+    const result = await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
+    expect(result.envelope).toMatchObject({ status: 'needs_input' });
+    expect(await holds()).toEqual([]);
+  });
+
+  it('is freed for each take the router did not serve', async () => {
+    const stub = new Stub({ lead: SPEC_A(), set: [{ spec: SPEC_A() }], served: 1 }, [A]);
+    const result = await runRequestTool({ operation: OP, input: INPUT, count: 2 }, deps(stub));
+    expect(result.envelope).toMatchObject({ status: 'fulfilled' });
+    expect(await holds()).toEqual([]);
+  });
+
+  it('leaves the refill of the routing channel until the service is paid', async () => {
+    const stub = new Stub({ lead: SPEC_A() }, [A]);
+    const d = deps(stub);
+    await runRequestTool({ operation: OP, input: INPUT }, d);
+    expect(d.routed.refills).toEqual([2]);
+  });
+});
+
+describe('a run its wallet could not pay for', () => {
+  it('leaves the approved quote open, and runs on the next yes', async () => {
+    await writeFile(
+      join(dir, 'config.json'),
+      JSON.stringify({ maxAutoSpend: '4000', sessionBudget: '5000000' }),
+    );
+    const stub = new Stub({ lead: SPEC_A() }, [A]);
+    let short = true;
+    const d = deps(stub, { approves: true }, (send) => async (url, options) => {
+      if (short) throw new RouteSkipped('wallet_low');
+      return send(url, options);
+    });
+    const stopped = await runRequestTool({ operation: OP, input: INPUT }, d);
+    const quote = stopped.envelope.quote as { id: string; total: string; what: string };
+    const approval = { quote: quote.id, total: quote.total, what: quote.what };
+    expect((await runApproveTool(approval, d)).envelope).toMatchObject({
+      status: 'native',
+      quote: { id: quote.id },
+    });
+    expect((await readQuote(dir, quote.id))?.usedAt).toBeUndefined();
+    short = false;
+    expect((await runApproveTool(approval, d)).envelope).toMatchObject({ status: 'fulfilled' });
+  });
+});
+
+describe('the receipt total', () => {
+  const receiptOf = async (stub: Stub, over: Record<string, unknown> = {}) =>
+    (await runRequestTool({ operation: OP, input: INPUT, ...over }, deps(stub))).envelope
+      .receipt as Record<string, unknown>;
+
+  it('is the fee and the service, listed first', async () => {
+    const receipt = await receiptOf(new Stub({ lead: SPEC_A() }, [A]));
+    expect(Object.keys(receipt)).toEqual(['total', 'routingFee', 'service']);
+    expect(receipt.total).toEqual({ amount: '$0.00525', state: 'paid' });
+  });
+
+  it('is the fee alone when no service was paid', async () => {
+    const stub = new Stub({ lead: SPEC_A() }, [{ ...A, live: '6000' }]);
+    expect((await receiptOf(stub)).total).toEqual({ amount: '$0.00025', state: 'paid' });
+  });
+
+  it('is uncertain, up to the approved maximum, when a service payment may have left', async () => {
+    const stub = new Stub({ lead: SPEC_A() }, [{ ...A, dropsReply: true }]);
+    expect((await receiptOf(stub)).total).toEqual({
+      amount: '$0.00025',
+      state: 'uncertain',
+      upTo: '$0.00575',
+    });
+  });
+
+  it('is the fees and every service of a set', async () => {
+    const stub = new Stub({ lead: SPEC_A(), set: [{ spec: SPEC_A() }] }, [A]);
+    expect((await receiptOf(stub, { count: 2 })).total).toEqual({
+      amount: '$0.0105',
+      state: 'paid',
+    });
   });
 });
 

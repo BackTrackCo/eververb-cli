@@ -25,7 +25,6 @@ import {
   type Choices,
   type OfferSpec,
 } from './decision';
-import { httpRequest, type HttpRequestOptions } from '../lib/http';
 import { bindDecision, claimRedirect, noteSession, renderProgress } from './progress';
 import { unlockDetails } from '../lib/wallet-unlock';
 import { ASK_FOR_REPAIR, REPAIR_CLAUSE, WALLET_REASONS } from './wallet-reasons';
@@ -415,31 +414,6 @@ describe('routing outcomes that buy nothing', () => {
     expect(result.envelope.nextStep).toBe(
       'Tell the user this once, and use your own tools for now.',
     );
-  });
-
-  it('names a routing deposit once, in the result of the call that took it', async () => {
-    let deposited = 50_000n;
-    const route = () => ({
-      send: (url: string, options: HttpRequestOptions) => httpRequest(url, options),
-      deposited: () => deposited,
-    });
-    const { fetchImpl } = net([
-      { url: ROUTER, status: 200, body: NATIVE },
-      { url: ROUTER, status: 200, body: NATIVE },
-    ]);
-    const first = await runRequestTool(
-      { query: 'what is the weather' },
-      { ...deps(fetchImpl), route },
-    );
-    expect(first.summary.split('\n').at(-1)).toBe(
-      'EverVerb set aside $0.05 for routing. It counts toward your spend limits.',
-    );
-    deposited = 0n;
-    const next = await runRequestTool(
-      { query: 'what is the weather' },
-      { ...deps(fetchImpl), route },
-    );
-    expect(next.summary).not.toContain('set aside');
   });
 
   it('says a routing payment went out when the call ran out of time after sending it', async () => {
