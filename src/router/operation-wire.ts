@@ -37,13 +37,7 @@ export const OperationSchema = z.object({
   input: z.record(z.string(), z.unknown()),
   /** The lead service's expected price, its allowed maximum and the routing
    *  fee a run pays: one quote's three numbers, atomic USDC. */
-  price: z.object({
-    expectedAtomic: Digits,
-    maxAtomic: Digits,
-    feeAtomic: Digits,
-    /** The input list that sets the price: the three numbers are for one entry. */
-    perItem: z.object({ field: z.string().min(1).max(200) }).optional(),
-  }),
+  price: z.object({ expectedAtomic: Digits, maxAtomic: Digits, feeAtomic: Digits }),
   free: z.boolean(),
   kind: z.string().min(1).max(120),
 });
@@ -142,8 +136,7 @@ export function buildOperationReadBody(request: {
 /**
  * THE RUN REQUEST: the operation, the run id this client picked, the amounts it
  * approved, the offer it follows and, for an operation whose input holds a URL, the
- * URL's bare host for page routing. It carries no input text: `items` is only how
- * many entries one input list has.
+ * URL's bare host for page routing. It carries no input text.
  */
 export function buildRunBody(request: {
   operation: string;
@@ -153,7 +146,6 @@ export function buildRunBody(request: {
   host?: string;
   choice?: string;
   count?: number;
-  items?: number;
   bazaar: boolean;
   harness?: Harness;
   improve?: boolean;
@@ -168,7 +160,6 @@ export function buildRunBody(request: {
     ...(request.host !== undefined ? { host: request.host } : {}),
     ...(request.choice !== undefined ? { choice: request.choice } : {}),
     ...(request.count !== undefined ? { count: request.count } : {}),
-    ...(request.items !== undefined ? { items: request.items } : {}),
     accepts: acceptsFor(request.bazaar, request.settings !== undefined, true),
     ...(request.harness !== undefined ? { harness: request.harness } : {}),
     ...(request.improve === true ? { improve: true } : {}),
