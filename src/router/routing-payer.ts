@@ -32,7 +32,13 @@ import {
   modelRunDepositKeys,
   type ModelPaymentPath,
 } from './model-channel';
-import { appendPaidRecord, recordedSent, updatePaidRecord, type SignedAuthorization } from './paid';
+import {
+  appendPaidRecord,
+  dropPaidRecord,
+  recordedSent,
+  updatePaidRecord,
+  type SignedAuthorization,
+} from './paid';
 import {
   acceptsFor,
   buildWarmBody,
@@ -736,6 +742,10 @@ export class RoutingPayer {
           if (exactRun) {
             const offered = exactRunOffer(headers?.get('payment-required'));
             const signed = earlier?.offer;
+            // A fee of this run that may have gone out from the channel: no
+            // second payment is signed for the run.
+            const batch = chosenOffer(offersFromHeader(headers?.get('payment-required')));
+            if (signed === undefined && runCount!.counted && !batch) throw sentStop();
             if (signed !== undefined && !(offered && sameTerms(offered.offer, signed))) {
               if (!earlier!.sent) throw new RouteSkipped(PAYMENT_FAILED, { answered: true });
               earlier!.stopped = true;
@@ -1342,6 +1352,9 @@ export class RoutingPayer {
       }
     }
     call.paid = true;
+    // Listed before it is sent, so a process stopped here still has a record
+    // that reconcile can find.
+    await this.listFee(fee, url, options);
     // The router waits for one transaction on Base before it answers.
     this.extend(call);
     const base = options.fetchImpl ?? this.deps.fetchImpl ?? fetch;
@@ -1364,23 +1377,21 @@ export class RoutingPayer {
     }).then(async (response): Promise<ExactAnswer> => {
       if (blocked) {
         fee.sent = sentBefore;
+        if (!sentBefore) {
+          await dropPaidRecord(this.deps.dataDir, fee.authorization.nonce);
+          delete fee.listing;
+        }
         await this.uncountFee(count);
         return 'blocked';
       }
       count.kept = true;
-      if (!response.ok && response.kind !== 'blocked-redirect') {
-        await this.listFee(fee, url, options);
-        return 'lost';
-      }
+      if (!response.ok && response.kind !== 'blocked-redirect') return 'lost';
       if (!servesRun(response)) {
         fee.stopped = true;
-        await this.listFee(fee, url, options);
         return 'refused';
       }
       const txHash = settlementOf(response)?.transaction || undefined;
-      if (fee.listing === undefined) await this.listFee(fee, url, options, txHash);
-      else if (txHash !== undefined) {
-        await fee.listing;
+      if (txHash !== undefined) {
         await updatePaidRecord(this.deps.dataDir, fee.authorization.nonce, { txHash });
       }
       return response;
@@ -1390,7 +1401,6 @@ export class RoutingPayer {
     const answer = await this.within(flight, call.until);
     if (answer === undefined) {
       call.expired = true;
-      await this.listFee(fee, url, options);
       throw sentStop();
     }
     if (typeof answer === 'string') throw stop(PAYMENT_FAILED);
@@ -1402,15 +1412,10 @@ export class RoutingPayer {
 
   /**
    * ONE PAID RECORD FOR A FEE PAID FROM THE WALLET, which no channel file
-   * holds: settled with the transaction an answer named, else `unknown`, which
-   * `eververb payments reconcile` settles from the chain. It holds no signature.
+   * holds: `unknown` until an answer names the transaction, or until
+   * `eververb payments reconcile` asks the chain. It holds no signature.
    */
-  private listFee(
-    fee: ExactFee,
-    url: string,
-    options: HttpRequestOptions,
-    txHash?: string,
-  ): Promise<void> {
+  private listFee(fee: ExactFee, url: string, options: HttpRequestOptions): Promise<void> {
     const operation = (options.jsonBody as { operation?: unknown } | undefined)?.operation;
     return (fee.listing ??= appendPaidRecord(this.deps.dataDir, {
       version: 1,
@@ -1421,8 +1426,7 @@ export class RoutingPayer {
       url,
       sent: recordedSent(typeof operation === 'string' ? operation : ''),
       amountAtomic: fee.offer.amount,
-      ...(txHash !== undefined ? { txHash } : {}),
-      settlement: txHash !== undefined ? 'settled' : 'unknown',
+      settlement: 'unknown',
       savedFiles: [],
       payer: fee.authorization.from,
       authorization: fee.authorization,

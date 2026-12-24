@@ -103,6 +103,8 @@ describe("whether this wallet paid a seller's host", () => {
       over: { payer: `0x${'2'.repeat(40)}` },
       expected: 'unpaid',
     },
+    // The routing fee pays the router's own host: no seller holds the address by it.
+    { name: 'a routing fee', over: { routingFee: { run: 'run-1' } }, expected: 'unpaid' },
     // An older row that names no payer is never proof, and says so.
     {
       name: 'one that names no payer',

@@ -2414,6 +2414,42 @@ describe('a routing fee paid with `exact`', () => {
     await expectListed(router);
   });
 
+  it('lists the fee before the answer comes, so a stopped process still has a record', async () => {
+    const router = exactRouter();
+    let release!: () => void;
+    router.hold = new Promise((resolve) => (release = resolve));
+    const armed = delayArmed(router);
+    const p = payer(router);
+    const sending = sendRun(runRoute(p), router.fetch);
+    await armed;
+    await expectListed(router);
+    router.hold = null;
+    release();
+    expect(await sending).toMatchObject({ ok: true, status: 200 });
+    await p.idle();
+    expect(await readPaidRecords(dir)).toMatchObject([{ settlement: 'settled' }]);
+  });
+
+  it('signs no second fee where the channel fee of the run may have gone out', async () => {
+    const batch = new FakeRouter({ amount: '750' });
+    batch.abortAfterSettle = true;
+    const exact = new FakeRouter({ amount: '750', exact: true });
+    let now = batch;
+    const either: typeof fetch = (input, init) => now.fetch(input, init);
+    const p = payer(batch);
+    const route = runRoute(p, 750n);
+    await sendRun(route, either).catch(() => undefined);
+    await p.idle();
+    expect(batch.settledFees).toBe(1);
+
+    now = exact;
+    expect(await why(sendRun(route, either))).toBe(DEADLINE_AFTER_PAYMENT_SENT);
+    expect(exact.nonces).toEqual([]);
+    expect(exact.log).toEqual(['POST /api/x402-router/route unpaid']);
+    expect(await readPaidRecords(dir)).toEqual([]);
+    expect(await committed()).toBe('750');
+  });
+
   it('takes the count back where the request never left this machine', async () => {
     const router = exactRouter();
     const p = payer(router);

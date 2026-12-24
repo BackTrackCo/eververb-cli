@@ -87,8 +87,8 @@ export interface PaidRecord {
    * unused; the channel's provable end resolves it ({@link resolveVoucherRow}).
    */
   voucher?: { key: string; channelId: string; maxClaimableAtomic: string };
-  /** A run's routing fee that no answer confirmed: the run it paid for. Its
-   *  spend is counted under the run, not under the nonce. */
+  /** A run's routing fee paid from the wallet: the run it paid for. Its spend
+   *  is counted under the run, not under the nonce. */
   routingFee?: { run: string };
   /** `unknown`: a call on the user's own account that may have billed it,
    *  with no result to show it did: still running, failed after the
@@ -172,6 +172,25 @@ export async function updatePaidRecord(
     });
   } catch {
     // The record is the user's convenience; the lookup already happened.
+  }
+}
+
+/** The row of a payment that never left this machine, taken out again. Never throws. */
+export async function dropPaidRecord(dataDir: string, nonce: string): Promise<void> {
+  try {
+    const path = paidLedgerPath(dataDir);
+    const key = nonce.toLowerCase();
+    await withFileLock(`${path}.lock`, async () => {
+      const current = parseLedger(await readFile(path, 'utf8').catch(() => ''));
+      const lines = current
+        .filter(({ record }) => record?.authorization?.nonce.toLowerCase() !== key)
+        .map(({ line }) => line);
+      if (lines.length < current.length) {
+        await writeFileAtomic(path, lines.map((line) => `${line}\n`).join(''), { mode: 0o600 });
+      }
+    });
+  } catch {
+    // The row stays `unknown`, and reconcile settles it.
   }
 }
 
@@ -413,9 +432,10 @@ export async function reconcilePayments(
   }
   // NOT CHARGED GIVES THE DAILY BUDGET BACK FIRST: exactly that payment's
   // exposure, by its nonce (a routing fee's by its run), while it is still
-  // inside the window that counted it. Only then is the record marked; a release that could not be written
-  // leaves it unknown, and the next pass asks again. A second release of the
-  // same nonce finds nothing, so a retry never gives back twice.
+  // inside the window that counted it. Only then is the record marked; a
+  // release that could not be written leaves it unknown, and the next pass asks
+  // again. A second release of the same nonce finds nothing, so a retry never
+  // gives back twice.
   let releasedAtomic = 0n;
   // A routing fee is counted under its run, whatever scheme paid it.
   const countedAs = new Map(
@@ -509,7 +529,8 @@ export async function walletPaidHost(
   let payerUnknown = false;
   for (const record of await readPaidRecords(dataDir)) {
     if (record.settlement === 'not_charged' || record.settlement === 'account') continue;
-    if (hostOf(record.url) !== host) continue;
+    // A routing fee is paid to the router, not to a seller.
+    if (record.routingFee !== undefined || hostOf(record.url) !== host) continue;
     const payer = payerOf(record);
     if (payer === undefined) payerUnknown = true;
     else if (payer.toLowerCase() === from) return 'paid';
