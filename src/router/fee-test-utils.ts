@@ -302,8 +302,9 @@ export class FakeRouter {
 
   private async exact(request: Request, url: string, signature: string | null): Promise<Response> {
     const run = String(((await request.clone().json()) as { run?: unknown }).run);
+    // A settled run is served at $0, and a payment sent with it is not read.
+    if (this.settledRuns.has(run)) return json(this.body, 200);
     if (signature === null) {
-      if (this.settledRuns.has(run)) return json(this.body, 200);
       if (this.openRuns.has(run)) return notReady();
       return this.required(url);
     }
@@ -313,7 +314,7 @@ export class FakeRouter {
     }
     const decoded = decodePaymentSignatureHeader(signature);
     const { authorization } = decoded.payload as {
-      authorization: { nonce: string; value: string; from: string };
+      authorization: { nonce: string; value: string; from: string; to: string };
     };
     this.nonces.push(authorization.nonce);
     if (this.hold !== null) {
@@ -322,9 +323,14 @@ export class FakeRouter {
       await held;
     }
     if (this.paidStatus !== null) return json({}, this.paidStatus);
-    if (this.settledRuns.has(run) || this.openRuns.has(run)) return notReady();
-    const amount = this.requirement.amount;
-    if (decoded.accepted.amount !== amount || authorization.value !== amount) {
+    if (this.openRuns.has(run)) return notReady();
+    const { amount, payTo } = this.requirement;
+    const terms = ['scheme', 'network', 'asset', 'amount', 'payTo'] as const;
+    if (
+      terms.some((term) => decoded.accepted[term] !== this.requirement[term]) ||
+      authorization.to.toLowerCase() !== payTo.toLowerCase() ||
+      authorization.value !== amount
+    ) {
       return this.required(url);
     }
     if (this.used.has(authorization.nonce)) return this.error(url, 'nonce_already_used');
