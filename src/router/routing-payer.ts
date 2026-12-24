@@ -692,7 +692,7 @@ export class RoutingPayer {
 
   private warn(line: string): void {
     (this.deps.warn ?? ((l: string) => process.stderr.write(`${l}\n`)))(
-      `eververb mcp: curation fee: ${line}`,
+      `eververb mcp: routing fee: ${line}`,
     );
   }
 

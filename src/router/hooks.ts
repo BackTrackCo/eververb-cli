@@ -2049,7 +2049,7 @@ async function decide(
     if (outcome.answered === true) await clearRouterMemo(deps.dataDir, 'unreachable', baseUrl);
     footer.unpaid(outcome.why);
     await tellOnce(deps, sessionId, outcome.why, now, outcome.quotedAtomic);
-    warn(`eververb hook: the curation fee was not paid (${outcome.why}), so the native tool runs`);
+    warn(`eververb hook: the routing fee was not paid (${outcome.why}), so the native tool runs`);
     return null;
   }
   // ONLY A COMPLETED SIGNED PAYMENT establishes paid routing recovered.

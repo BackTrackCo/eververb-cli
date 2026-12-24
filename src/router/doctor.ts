@@ -363,7 +363,7 @@ export async function runRouterDoctor(
 
 /** The routing-fee row when there is no host to check it against. */
 const UNPARSED_BASE_URL_ROW: RouterCheck = {
-  name: 'curation fee',
+  name: 'routing fee',
   status: 'warn',
   required: false,
   detail: 'not checked, because the base URL is not a URL',
@@ -468,7 +468,7 @@ export function doctorLines(checks: RouterCheck[]): string[] {
         : runtimeUnchecked
           ? 'not verified'
           : 'ready';
-  const payment = checks.filter((c) => ['routing', 'curation fee', 'router'].includes(c.name));
+  const payment = checks.filter((c) => ['routing', 'routing fee', 'router'].includes(c.name));
   const paid =
     checks.some((c) => c.required && c.status !== 'ok' && c.checked !== false) ||
     payment.some((c) => c.status !== 'ok' && c.checked !== false)
@@ -1285,7 +1285,7 @@ export function routingFeeRow(
   host: string,
   quoteAtomic = LEGACY_ROUTING_QUOTE_ATOMIC,
 ): RouterCheck {
-  const name = 'curation fee';
+  const name = 'routing fee';
   const v = e.canPayRouting;
   if (v.status === 'unknown') {
     return {
@@ -1318,7 +1318,7 @@ export function routingFeeRow(
   const fixes: Record<string, string> = {
     no_wallet: `Run \`eververb wallet create\`, then \`eververb fund ${SUGGESTED_FUND_USD}\`.`,
     limit_below_deposit:
-      'Choose an amount that covers the curation fee or its deposit with `eververb config set maxAutoSpend <usd>`.',
+      'Choose an amount that covers the routing fee or its deposit with `eververb config set maxAutoSpend <usd>`.',
     budget_reached:
       'Room comes back when the daily budget resets, or raise it with `eververb config set sessionBudget <usd>`.',
     not_allowlisted: `Add ${host} to allowlistCreators, or clear the allowlist.`,

@@ -152,7 +152,7 @@ const INSTRUCTIONS =
   'Run an operation with `{operation, input}`. Each call is a new run. ' +
   `EverVerb charges ${ROUTING_FEE_PERCENT}% of the estimated tool cost when it routes a paid run. ` +
   "The run returns the service's own result. " +
-  `${SCOPE_RULE} Call it alone and wait for its result. Curation fees and tool charges paid from the EverVerb balance ` +
+  `${SCOPE_RULE} Call it alone and wait for its result. Routing fees and tool charges paid from the EverVerb balance ` +
   'follow the user’s spend limits. Connected-account tools bill that account’s plan. ' +
   'Routing top-ups count once, when sent. A call whose total is over the per-call limit or remaining daily budget pays ' +
   'nothing and returns `needs_approval` with what it costs; its `nextStep` says ' +

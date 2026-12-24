@@ -114,9 +114,9 @@ Use EverVerb to make a 10-second welcome voiceover for my app.
 | PDFs, screenshots and hosting     | Cloudflare and others           | 0.2¢ to 50¢    |
 | Subagents                         | Gemini 4 Neon                   | Usage-based    |
 
-Example provider prices vary by tool and inputs and exclude EverVerb's curation fee. The quote for your call applies; [the full catalog has every tool and its current price →](https://eververb.com/tools)
+Example provider prices vary by tool and inputs and exclude EverVerb's routing fee. The quote for your call applies; [the full catalog has every tool and its current price →](https://eververb.com/tools)
 
-Browsing, reading an operation and getting offers are free. For a paid run, EverVerb charges 5% of the estimated tool cost for routing. The provider charges separately. Selected Context7 docs need no wallet or curation fee.
+Browsing, reading an operation and getting offers are free. For a paid run, EverVerb charges 5% of the estimated tool cost for routing. The provider charges separately. Selected Context7 docs need no wallet or routing fee.
 
 ## Wallet and limits
 
@@ -125,7 +125,7 @@ Browsing, reading an operation and getting offers are free. For a paid run, Ever
 | Daily budget shared across chats | $5      |
 | Per-call limit                   | $1.00   |
 
-A new chat does not reset the daily budget. Set any non-negative per-call USD limit with up to 6 decimal places. `0` blocks positive automatic payments. Your limit covers the curation fee and provider maximum together. [Limits and approval →](./docs/agent-permissions.md#what-bounds-a-payment)
+A new chat does not reset the daily budget. Set any non-negative per-call USD limit with up to 6 decimal places. `0` blocks positive automatic payments. Your limit covers the routing fee and provider maximum together. [Limits and approval →](./docs/agent-permissions.md#what-bounds-a-payment)
 
 ## Commands
 

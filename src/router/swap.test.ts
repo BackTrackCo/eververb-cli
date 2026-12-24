@@ -502,9 +502,9 @@ describe('the swap of a bound operation input', () => {
       status: 'native',
       swap: 'handback',
       receipt: { routingFee: { amount: '$0.00035', paid: true }, service: { state: 'not_paid' } },
-      cost: expect.arrayContaining(['curation fee 0.00035 USD']),
+      cost: expect.arrayContaining(['routing fee 0.00035 USD']),
     });
-    expect(ran.summary).toContain("EverVerb's curation fee for it was paid");
+    expect(ran.summary).toContain("EverVerb's routing fee for it was paid");
     expect(net.paidRoute).toHaveLength(1);
     expect(net.provider).toEqual([]);
   });

@@ -681,7 +681,7 @@ export class ModelHandoff {
         modelClaudeRepositories(worker.claudeWorkspace, latest),
         provider,
       ),
-      instruction: `Run this follow-up with subagent({offer_id}) as one call; to stop it, subagent({cancel: offer_id}). It charges no curation fee, and its inference is charged to the original job's remaining budget. Cancel it where the parentPolicy's binding restrictions forbid this text for a ${workerNameOf(original.decision)} worker. Do not send an EverVerb handle to native tools. No assignment has been sent.`,
+      instruction: `Run this follow-up with subagent({offer_id}) as one call; to stop it, subagent({cancel: offer_id}). It charges no routing fee, and its inference is charged to the original job's remaining budget. Cancel it where the parentPolicy's binding restrictions forbid this text for a ${workerNameOf(original.decision)} worker. Do not send an EverVerb handle to native tools. No assignment has been sent.`,
     };
   }
   private async route(
@@ -860,9 +860,9 @@ export class ModelHandoff {
       consent: offerConsent(consent, disclosureRepositories),
       instruction: `The user has installed EverVerb and turned DeepSeek subagents on. Routing goes through EverVerb/TypeSafe; after acceptance, the assignment, applicable instructions and tool results may reach EverVerb/DeepSeek, and its web searches run inside the DeepSeek call, while the address of a public page its WebFetch could not fetch goes to Exa. Accept this qualified recommendation with subagent({offer_id}) unless the complete assignment or binding instructions require native work or forbid disclosure. ${
         job.nativeTool
-          ? `To keep it native, send the original ${job.nativeTool} call again unchanged; that repeat costs no second curation fee.`
+          ? `To keep it native, send the original ${job.nativeTool} call again unchanged; that repeat costs no second routing fee.`
           : 'Otherwise retry the original native Agent call unchanged.'
-      } This offer is for this one call: each held call gets its own offer, its own offer_id and its own curation fee, within the person's spend limits and each job's cap. When accepting several offers together, put only the chosen ids into one subagent({offer_ids: [id1, id2, ...]}) call so their workers run in parallel. Claude Code runs separate acceptance calls in order.${
+      } This offer is for this one call: each held call gets its own offer, its own offer_id and its own routing fee, within the person's spend limits and each job's cap. When accepting several offers together, put only the chosen ids into one subagent({offer_ids: [id1, id2, ...]}) call so their workers run in parallel. Claude Code runs separate acceptance calls in order.${
         nativeBackground(job.native) === true
           ? " This call asked to run in the background, so its worker does: the accept call returns at once, and the worker's result arrives later as a notification, as a native background agent's does. Sent again unchanged, the call runs natively in the background."
           : ''

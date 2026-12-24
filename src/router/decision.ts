@@ -1477,7 +1477,7 @@ export class RouteSkipped extends Error {
     readonly why: string,
     opts: { unreached?: FetchJsonFailure; quotedAtomic?: bigint; answered?: boolean } = {},
   ) {
-    super(`curation fee not paid: ${why}`);
+    super(`routing fee not paid: ${why}`);
     this.unreached = opts.unreached;
     this.quotedAtomic = opts.quotedAtomic;
     this.answered = opts.answered === true;

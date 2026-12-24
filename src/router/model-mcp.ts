@@ -1347,7 +1347,7 @@ export function registerModelTool(
                     ...(activeConversation
                       ? {
                           worker_handle: activeConversation.handle,
-                          continuation: `Continue with SendMessage({to:"${activeConversation.handle}",message:"<complete follow-up and current constraints>"}). In this session, while this EverVerb process still runs, that one call starts the worker again at once in the background and its result arrives by itself when your turn ends, so do not wait for it or poll; when this job's ceiling has no room for it, the call is refused and nothing is held. After a resumed session or a reloaded plugin, EverVerb holds the follow-up as an offer until you run it with subagent({offer_id}), or refuses it when the ceiling has no room. It charges no curation fee and spends this job's remaining budget. A follow-up sent in one call goes to ${workerNameOf(job.decision)} at once, so apply the offer's parentPolicy to its text before you send it.`,
+                          continuation: `Continue with SendMessage({to:"${activeConversation.handle}",message:"<complete follow-up and current constraints>"}). In this session, while this EverVerb process still runs, that one call starts the worker again at once in the background and its result arrives by itself when your turn ends, so do not wait for it or poll; when this job's ceiling has no room for it, the call is refused and nothing is held. After a resumed session or a reloaded plugin, EverVerb holds the follow-up as an offer until you run it with subagent({offer_id}), or refuses it when the ceiling has no room. It charges no routing fee and spends this job's remaining budget. A follow-up sent in one call goes to ${workerNameOf(job.decision)} at once, so apply the offer's parentPolicy to its text before you send it.`,
                         }
                       : {}),
                   };
@@ -1484,7 +1484,7 @@ export function registerModelTool(
                     nextStep: unsent
                       ? 'There is no receipt to inspect: nothing was sent, charged or reserved. If the cause is the spend limits, tell the person what they stopped and let them decide; do not send the same call again before they have made room.'
                       : notStarted && !resumed && job.nativeTool
-                        ? `No worker started: Claude Code did not start within its start-up window. Keep it native: send the original ${job.nativeTool} call again unchanged; that repeat costs no second curation fee.`
+                        ? `No worker started: Claude Code did not start within its start-up window. Keep it native: send the original ${job.nativeTool} call again unchanged; that repeat costs no second routing fee.`
                         : activeConversation
                           ? 'Inspect pending invocation receipts; do not rebuy an uncertain turn. This owned conversation is fenced. Do not pass its handle to native tools; explicitly create a fresh native assignment with the needed context if required.'
                           : 'Inspect pending invocation receipts; do not rebuy an uncertain turn. Once quiesced, retry the original native Agent call unchanged.',

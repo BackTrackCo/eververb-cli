@@ -452,7 +452,7 @@ function runsFrom(ctx: CommandContext, deps: CodexSetupDeps, source: unknown): s
 }
 
 const ROUTING_LINE: Record<CodexHookRows['routing'], string> = {
-  paid: 'its routing hooks call the router MCP server, which pays the curation fee under your wallet spend limits',
+  paid: 'its routing hooks call the router MCP server, which pays the routing fee under your wallet spend limits',
   unknown: "could not read how Codex runs the plugin's routing hooks",
 };
 

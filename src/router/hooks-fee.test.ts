@@ -487,7 +487,7 @@ describe('the hook legs and the routing fee', () => {
     const answer = await runHookKind('prompt', prompt(), deps(fake.fetch, p));
     const notice = systemMessageOf(answer);
     expect(notice).toContain(
-      'the per-call spend limit cannot cover the curation fee or its deposit',
+      'the per-call spend limit cannot cover the routing fee or its deposit',
     );
     expect(notice).toContain('Ask your agent to raise it.');
     expect(notice).not.toContain('eververb config');

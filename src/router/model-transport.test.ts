@@ -1254,7 +1254,7 @@ it('releases a verified pre-sign policy refusal and permits the same input after
 });
 
 it.each(['0', '1', '999999999'])(
-  'does not trust an offer curation fee of %s when seeding exposure',
+  'does not trust an offer routing fee of %s when seeding exposure',
   async (routingFeeAtomic) => {
     const f = await fixture({ cap: '502999' });
     f.job.decision.routingFeeAtomic = routingFeeAtomic;
