@@ -70,6 +70,7 @@ describe('the fund status a link reports', () => {
   it('takes the token from an EverVerb /fund link only', () => {
     const t = token(1);
     expect(tokenOf(`https://tenjin.sh/fund?amount=5#${t}`)).toBe(t);
+    expect(tokenOf(`https://tenjin.sh/fund?l=0123456789abcdef&amount=5#${t}`)).toBe(t);
     expect(tokenOf(`https://pay.coinbase.com/buy#${t}`)).toBeUndefined();
     expect(tokenOf('https://tenjin.sh/fund#no-dot')).toBeUndefined();
     expect(tokenExpiry(t)).toBe(1);

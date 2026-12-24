@@ -42,7 +42,9 @@ import type { CommandContext, CommandResult } from '../context';
  * browser. The CLI signs a SIWX proof with the wallet's own key and asks the
  * EverVerb backend for a checkout link for that same address (the server refuses
  * any other address). The link is the EverVerb /fund page, with a short-lived
- * token in the URL fragment, or a Coinbase-hosted checkout. The money moves
+ * token in the URL fragment, or a Coinbase-hosted checkout. The server may send
+ * a short form of the first, with an ID in place of the token: the one to show,
+ * since a chat app can cut a link at its `#`. The money moves
  * entirely on the provider's side and the link grants no spending power over
  * the wallet. A hosted link is single-use, expires in ~5 minutes and is bound
  * to this machine's public IP at mint time.
@@ -81,10 +83,11 @@ const NEED_PRICE_MAX_USD = 100;
 /** How long the balance read before a mint may take: it never holds the link up for long. */
 const BASELINE_TIMEOUT_MS = 4_000;
 /**
- * A payment started on a link this recent, with the balance not yet up, is
- * one on its way: a rerun waits on it rather than opening a second checkout.
+ * A payment started on a link, with the balance not yet up, is one on its way
+ * until this long past the link's expiry: a rerun waits on it rather than
+ * opening a second checkout.
  */
-const DUPLICATE_WINDOW_MS = 15 * 60_000;
+const LATE_PAYMENT_MS = 5 * 60_000;
 /** How long `--usdc` watches for a transfer. */
 const USDC_WAIT_MS = 15 * 60_000;
 
@@ -146,7 +149,10 @@ export interface FundOptions extends ResolveWalletProviderOptions {
 }
 
 interface Issued {
+  /** The link to show: the short form, when the server sent one. */
   url: string;
+  /** The link to open here, its token in the fragment. */
+  fullUrl: string;
   token?: string;
   expiresAt: number;
   hosted: boolean;
@@ -198,7 +204,7 @@ export async function runFund(ctx: CommandContext, opts: FundOptions = {}): Prom
   // money is landing is exactly how a second top-up happens.
   const prior = await recallLink(ctx.dataDir, address, now());
   const onItsWay =
-    prior !== null && now() - prior.issuedAt < DUPLICATE_WINDOW_MS
+    prior !== null && now() < prior.expiresAt + LATE_PAYMENT_MS
       ? await paymentOnItsWay(prior, startBalance, opts.fetchImpl)
       : undefined;
 
@@ -212,7 +218,7 @@ export async function runFund(ctx: CommandContext, opts: FundOptions = {}): Prom
       (opts.deviceName ?? readDeviceName)().catch(() => undefined),
       (opts.machineHash ?? readMachineHash)().catch(() => undefined),
     ]);
-    const url = await mintLink(ctx, signer, address, {
+    const { url: fullUrl, shareUrl } = await mintLink(ctx, signer, address, {
       ...(preset !== undefined ? { presetAmount: preset } : {}),
       ...(need !== undefined ? { need } : {}),
       source,
@@ -220,8 +226,9 @@ export async function runFund(ctx: CommandContext, opts: FundOptions = {}): Prom
       machineHash,
       ...(opts.fetchImpl !== undefined ? { fetchImpl: opts.fetchImpl } : {}),
     });
-    const token = tokenOf(url);
-    const hosted = new URL(url).host === COINBASE_CHECKOUT_HOST;
+    const url = shareUrl ?? fullUrl;
+    const token = tokenOf(fullUrl);
+    const hosted = new URL(fullUrl).host === COINBASE_CHECKOUT_HOST;
     const issuedAt = now();
     const expiresAt =
       (token !== undefined ? tokenExpiry(token) : undefined) ??
@@ -238,7 +245,7 @@ export async function runFund(ctx: CommandContext, opts: FundOptions = {}): Prom
       expiresAt,
       ...(startBalance !== undefined ? { startBalanceAtomic: startBalance.toString() } : {}),
     });
-    return { url, ...(token !== undefined ? { token } : {}), expiresAt, hosted };
+    return { url, fullUrl, ...(token !== undefined ? { token } : {}), expiresAt, hosted };
   };
 
   let link: Issued =
@@ -246,6 +253,7 @@ export async function runFund(ctx: CommandContext, opts: FundOptions = {}): Prom
       ? {
           // On its way means it had a token, so it is an EverVerb link with a url.
           url: prior!.url!,
+          fullUrl: prior!.url!,
           ...(prior!.token !== undefined ? { token: prior!.token } : {}),
           expiresAt: prior!.expiresAt,
           hosted: false,
@@ -256,19 +264,22 @@ export async function runFund(ctx: CommandContext, opts: FundOptions = {}): Prom
   // envelope that also carries it is written only after this function
   // returns. Off a terminal these are write-notices (stderr, no TTY or --json
   // gate); stdout stays exactly one JSON object. The link prints whole on
-  // every path: a person who copies it into another browser needs the token
-  // in its fragment, which can only fund this wallet and expires with the link.
+  // every path: a person who copies it into another browser needs its ID or
+  // token, which can only fund this wallet and expires with the link.
   if (!human) {
     emitWriteNotice(
       ctx.io,
       `${onItsWay !== undefined ? 'Payment on its way, from' : 'Checkout'}: ${link.url}`,
     );
-    emitWriteNotice(
-      ctx.io,
-      link.hosted
-        ? 'The link is single-use, expires in ~5 minutes, and only works in a browser on this machine (it is bound to this network).'
-        : 'The link expires in about 10 minutes.',
-    );
+    if (link.hosted) {
+      emitWriteNotice(
+        ctx.io,
+        'The link is single-use, expires in ~5 minutes, and only works in a browser on this machine (it is bound to this network).',
+      );
+    } else if (onItsWay === undefined) {
+      const minutes = Math.round((link.expiresAt - now()) / 60_000);
+      emitWriteNotice(ctx.io, `The link expires in about ${minutes} minutes.`);
+    }
   }
 
   // An explicitly requested funding command can open under an agent harness
@@ -279,7 +290,8 @@ export async function runFund(ctx: CommandContext, opts: FundOptions = {}): Prom
     onItsWay === undefined && opts.open !== false && (ctx.io.isTTY || underAgentHarness(env));
   const show = async (issued: Issued): Promise<boolean> => {
     const browser = browserAvailable(env, opts.platform ?? process.platform);
-    const opened = willOpen && browser ? await (opts.openUrl ?? openInBrowser)(issued.url) : false;
+    const opened =
+      willOpen && browser ? await (opts.openUrl ?? openInBrowser)(issued.fullUrl) : false;
     if (!human) return opened;
     // The EverVerb fund page also takes a code; a hosted Coinbase checkout only a payment.
     const label = issued.hosted ? 'Checkout' : 'Fund page';
@@ -606,7 +618,7 @@ async function paymentOnItsWay(
   return read.status.state === 'paying' ? read.status : undefined;
 }
 
-/** POST /api/fund/link with the wallet's SIWX proof: the checkout URL, validated. */
+/** POST /api/fund/link with the wallet's SIWX proof: the checkout link, validated. */
 async function mintLink(
   ctx: CommandContext,
   signer: EverVerbSigner,
@@ -619,7 +631,7 @@ async function mintLink(
     machineHash: string | undefined;
     fetchImpl?: typeof fetch;
   },
-): Promise<string> {
+): Promise<MintedLink> {
   const siwxHeader = await buildSiwxHeader(signer, {
     baseUrl: FUND_ORIGIN,
     chainId: SIWX_CHAIN_ID,
@@ -649,7 +661,7 @@ async function mintLink(
       fix: 'Check your network, then retry.',
     });
   }
-  return checkoutUrlFrom(res.status, res.json);
+  return mintedLinkFrom(res.status, res.json);
 }
 
 /**
@@ -772,32 +784,31 @@ export function parseNeed(
   return { label: trimmed, priceUsd: n };
 }
 
+interface MintedLink {
+  url: string;
+  /** The short form, from a server that has one. */
+  shareUrl?: string;
+}
+
 /**
- * Map the mint response to either the checkout URL or the coded refusal. The
- * URL is opened by this process, so it is validated as https on one of the two
- * allowed hosts (the EverVerb origin or Coinbase's checkout) before anything else
- * sees it: a compromised or misconfigured server must not be able to steer the
+ * The URL, when it is https on one of the two allowed hosts (the EverVerb
+ * origin or Coinbase's checkout), else undefined. This process opens and shows
+ * it: a compromised or misconfigured server must not be able to steer the
  * user's browser anywhere else.
  */
-function checkoutUrlFrom(status: number, json: unknown): string {
+function checkoutUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !URL.canParse(value)) return undefined;
+  const { protocol, host } = new URL(value);
+  return protocol === 'https:' && ALLOWED_CHECKOUT_HOSTS.includes(host) ? value : undefined;
+}
+
+/** Map the mint response to either the checkout link or the coded refusal. */
+function mintedLinkFrom(status: number, json: unknown): MintedLink {
   if (status === 200) {
-    const url =
-      typeof json === 'object' && json !== null ? (json as { url?: unknown }).url : undefined;
-    if (typeof url === 'string') {
-      let parsed: URL | undefined;
-      try {
-        parsed = new URL(url);
-      } catch {
-        parsed = undefined;
-      }
-      if (
-        parsed !== undefined &&
-        parsed.protocol === 'https:' &&
-        ALLOWED_CHECKOUT_HOSTS.includes(parsed.host)
-      ) {
-        return url;
-      }
-    }
+    const body = (typeof json === 'object' && json !== null ? json : {}) as Record<string, unknown>;
+    const url = checkoutUrl(body.url);
+    const shareUrl = checkoutUrl(body.shareUrl);
+    if (url !== undefined) return { url, ...(shareUrl !== undefined ? { shareUrl } : {}) };
     throw new CliError(
       'CONTRACT_MISMATCH',
       `The server's checkout URL was missing or not https on ${ALLOWED_CHECKOUT_HOSTS.join(' or ')}; refusing to open it.`,

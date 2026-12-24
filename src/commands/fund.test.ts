@@ -425,6 +425,51 @@ describe('runFund', () => {
       expect(out).not.toContain('#…');
     });
 
+    describe('with a short form', () => {
+      const SHORT = `${EXPECTED_FUND_ORIGIN}/fund?l=0123456789abcdef0123456789abcdef&amount=20`;
+      const FULL = `${SHORT}#secret-token`;
+      const server = (shareUrl: unknown) => stubFetch(200, { url: FULL, shareUrl }).fetchImpl;
+
+      it('shows the short link everywhere, and opens the full one here', async () => {
+        const { provider } = fakeProvider();
+        const openUrl = vi.fn(async () => true);
+        const run = (tty: boolean, opts: FundOptions) =>
+          fund(makeCtx({ isTTY: tty, json: !tty }), {
+            provider,
+            fetchImpl: server(SHORT),
+            wait: false,
+            openUrl,
+            ...opts,
+          });
+        const results = [
+          await run(true, {}),
+          await run(true, { open: false }),
+          await run(true, { openUrl: async () => false }),
+          await run(false, { open: false }),
+        ];
+        expect(openUrl.mock.calls).toEqual([[FULL]]);
+        for (const res of results) expect(res.data).toMatchObject({ checkoutUrl: SHORT });
+        const out = stderr.join('');
+        expect(out.split(SHORT)).toHaveLength(results.length + 1);
+        expect(out).not.toContain('secret-token');
+      });
+
+      it.each([['https://evil.example/fund?l=1'], ['http://tenjin.sh/fund?l=1'], [7], [undefined]])(
+        'shows the full link when the short one is %s',
+        async (shareUrl) => {
+          const { provider } = fakeProvider();
+          const res = await fund(makeCtx(), {
+            provider,
+            fetchImpl: server(shareUrl),
+            wait: false,
+            open: false,
+          });
+          expect(res.data).toMatchObject({ checkoutUrl: FULL });
+          expect(stderr.join('')).not.toContain('evil.example');
+        },
+      );
+    });
+
     it('prints the whole link when it will not open it', async () => {
       const { provider } = fakeProvider();
       const piped = vi.fn(async () => true);
@@ -866,6 +911,49 @@ describe('runFund: the link, its context and its status', () => {
     const after = fundServer([CHECKOUT], [[200, { state: 'paid', updatedAt: 'x' }]]);
     await fund(makeCtx(), { provider, fetchImpl: after.fetchImpl, wait: false, open: false });
     expect(after.mints).toHaveLength(1);
+  });
+
+  // A person may open a link, and pay, any time before it expires.
+  it.each([
+    ['late in the link’s life', 50, 0],
+    ['just after it expired', 64, 0],
+    ['long after it expired', 66, 1],
+  ])('looks for a payment on its way %s', async (_, minutesLater, newLinks) => {
+    const { provider } = fakeProvider();
+    mockedBalance.mockResolvedValue(0n);
+    const start = 1_000_000;
+    await fund(makeCtx(), {
+      provider,
+      fetchImpl: fundServer([pageLink(start + 60 * 60_000)]).fetchImpl,
+      wait: false,
+      open: false,
+      now: () => start,
+    });
+    const again = fundServer(
+      [pageLink(start + 200 * 60_000)],
+      [[200, { state: 'paying', updatedAt: 'x' }]],
+    );
+    await fund(makeCtx(), {
+      provider,
+      fetchImpl: again.fetchImpl,
+      wait: false,
+      open: false,
+      now: () => start + minutesLater * 60_000,
+    });
+    expect(again.mints).toHaveLength(newLinks);
+  });
+
+  it.each([10, 60])('says how long a %i-minute link lasts', async (minutes) => {
+    const { provider } = fakeProvider();
+    const start = 1_000_000;
+    await fund(makeCtx(), {
+      provider,
+      fetchImpl: fundServer([pageLink(start + minutes * 60_000)]).fetchImpl,
+      wait: false,
+      open: false,
+      now: () => start + 900,
+    });
+    expect(stderr.join('')).toContain(`The link expires in about ${minutes} minutes.`);
   });
 
   it('offers a fresh link with r when one expires with nothing paid at a terminal', async () => {
