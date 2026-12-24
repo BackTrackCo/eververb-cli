@@ -4,14 +4,7 @@ import { lstat, open, opendir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { writeFileAtomic, writeFileAtomicExclusive } from '../lib/atomic-json';
-import {
-  AccountOfferSpecSchema,
-  ChoicesSchema,
-  OfferSpecSchema,
-  type AccountOfferSpec,
-  type Choices,
-  type OfferSpec,
-} from './decision';
+import { ChoicesSchema, OfferSpecSchema, type Choices, type OfferSpec } from './decision';
 import { SettingsHashSchema } from './settings-wire';
 
 /**
@@ -103,31 +96,19 @@ export function shownInput(
   return text.length > 0 && Array.from(text).length <= SHOWN_INPUT_MAX_CHARS ? text : undefined;
 }
 
-/** The field of a kept spec that names the account offer it was offered in
- *  place of, after that account refused (`accounts/run.ts`). */
-const REPLACES_KEY = 'replaces';
-
 /**
  * Store each spec under its id, and drop expired ones. Never throws. Ages are
  * file mtimes, so they are read against the real clock, never a caller's.
- * `replaces`: the account offer these were offered in place of, which a run of
- * one of them settles, so that offer never runs too.
  */
 export async function storeSpecs(
   dataDir: string,
   specs: readonly OfferSpec[] | undefined,
   settingsHash?: string,
-  opts: { replaces?: string } = {},
 ): Promise<void> {
   if (specs === undefined || specs.length === 0) return;
   for (const spec of specs) {
     try {
-      await writeKept(
-        dataDir,
-        spec,
-        settingsHash,
-        opts.replaces !== undefined ? { [REPLACES_KEY]: opts.replaces } : {},
-      );
+      await writeKept(dataDir, spec, settingsHash);
     } catch {
       // The tool falls back to the server for this id; a row shows no input.
     }
@@ -136,21 +117,18 @@ export async function storeSpecs(
 }
 
 /**
- * Write one kept spec under its id. `shown` rides beside it for the mod, with
- * `beside` (what a kind of spec keeps of its own), and both are dropped on
- * read; the answer's settings hash is this offer's own, never a later one.
- * Throws.
+ * Write one kept spec under its id. `shown` rides beside it for the mod and is
+ * dropped on read; the answer's settings hash is this offer's own, never a
+ * later one. Throws.
  */
 async function writeKept(
   dataDir: string,
-  spec: OfferSpec | AccountOfferSpec,
+  spec: OfferSpec,
   settingsHash: string | undefined,
-  beside: Record<string, unknown>,
 ): Promise<void> {
   const kept: Record<string, unknown> = {
     ...spec,
     [SHOWN_KEY]: shownInputField(spec),
-    ...beside,
   };
   delete kept.settingsHash;
   if (settingsHash !== undefined) kept.settingsHash = settingsHash;
@@ -163,7 +141,12 @@ async function writeKept(
 /** The spec stored for this id, with the settings hash it was decided under,
  *  or null: none, expired, damaged or not ours. */
 export async function readSpec(dataDir: string, id: string): Promise<KeptSpec | null> {
-  return (await readKept(dataDir, id, (kept) => paidSpecOf(kept, id)))?.spec ?? null;
+  return readKept(dataDir, id, (kept) => {
+    const fields = { ...kept };
+    delete fields[SHOWN_KEY];
+    const parsed = KeptSpecSchema.safeParse(fields);
+    return parsed.success && parsed.data.id === id ? parsed.data : null;
+  });
 }
 
 /**
@@ -192,73 +175,6 @@ async function readKept<T>(
   } finally {
     await file.close().catch(() => undefined);
   }
-}
-
-/** A kept file as a spec the balance pays, with the account offer it
- *  replaces, when it does; null when it is not one. */
-function paidSpecOf(
-  kept: Record<string, unknown>,
-  id: string,
-): { spec: KeptSpec; replaces?: string } | null {
-  const replaces = kept[REPLACES_KEY];
-  const fields = { ...kept };
-  delete fields[SHOWN_KEY];
-  delete fields[REPLACES_KEY];
-  const parsed = KeptSpecSchema.safeParse(fields);
-  if (!parsed.success || parsed.data.id !== id) return null;
-  return {
-    spec: parsed.data,
-    ...(typeof replaces === 'string' && replaces.length > 0 ? { replaces } : {}),
-  };
-}
-
-/** An account spec as this machine keeps it: with the settings hash its
- *  answer echoed, as every kept spec has. */
-export type KeptAccountSpec = AccountOfferSpec & { settingsHash?: string };
-
-/**
- * KEEP AN OFFER LED BY THE USER'S OWN ACCOUNT (plan 37): its spec and the
- * settings hash its answer echoed. Never throws.
- */
-export async function storeAccountOffer(
-  dataDir: string,
-  lead: AccountOfferSpec,
-  settingsHash: string | undefined,
-): Promise<void> {
-  try {
-    await writeKept(dataDir, lead, settingsHash, {});
-  } catch {
-    // `request({id})` says no spec is kept, and the agent asks again.
-  }
-  await prune(join(dataDir, SPECS_DIR), SPEC_TTL_MS, Date.now());
-}
-
-/** What is kept for an id: a spec the balance pays, with the account offer
- *  it was offered in place of, or one on the user's own account. */
-export type KeptAny =
-  | { spec: KeptSpec; account?: undefined; replaces?: string }
-  | { spec: KeptAccountSpec; account: true };
-
-/** Either kind of spec kept for this id, or null. Callers that run only a
- *  spec the balance pays read {@link readSpec}, which never returns the other. */
-export async function readKeptSpec(dataDir: string, id: string): Promise<KeptAny | null> {
-  return readKept(dataDir, id, (kept) => paidSpecOf(kept, id) ?? accountSpecOf(kept, id));
-}
-
-/** A kept file as a spec on the user's own account, or null. */
-function accountSpecOf(
-  kept: Record<string, unknown>,
-  id: string,
-): Extract<KeptAny, { account: true }> | null {
-  const hash = SettingsHashSchema.optional().safeParse(kept.settingsHash);
-  const fields = { ...kept };
-  for (const key of [SHOWN_KEY, 'settingsHash']) delete fields[key];
-  const account = AccountOfferSpecSchema.safeParse(fields);
-  if (!account.success || account.data.id !== id || !hash.success) return null;
-  return {
-    spec: { ...account.data, ...(hash.data !== undefined ? { settingsHash: hash.data } : {}) },
-    account: true,
-  };
 }
 
 /** What the hook kept of a choice set: the set, and the line it came with. */
@@ -413,11 +329,6 @@ export type EarlierPayment =
   | { state: 'paid'; at: string; amountAtomic: string; txHash?: string }
   | { state: 'possibly_paid'; at: string }
   | { state: 'running'; at?: string }
-  /** It ran on the user's own account (plan 37), or may have. */
-  | { state: 'account'; at: string }
-  /** The account refused, and the offer EverVerb made in its place ran under
-   *  the offer id `to`: this offer's job is that one's. */
-  | { state: 'switched'; at: string; to: string }
   | { state: 'unrecorded' };
 
 const PaymentSchema = z.discriminatedUnion('state', [
@@ -434,12 +345,6 @@ const PaymentSchema = z.discriminatedUnion('state', [
     owner: z.string().max(64).optional(),
   }),
   z.strictObject({ state: z.literal('running'), at: z.string().max(40) }),
-  z.strictObject({ state: z.literal('account'), at: z.string().max(40) }),
-  z.strictObject({
-    state: z.literal('switched'),
-    at: z.string().max(40),
-    to: z.string().max(200),
-  }),
 ]);
 
 function paymentPath(dataDir: string, id: string): string {
@@ -564,32 +469,6 @@ export async function releaseSpecClaim(dataDir: string, id: string, owner: strin
     await file.close().catch(() => undefined);
   }
   if (mine) await rm(path, { force: true }).catch(() => undefined);
-}
-
-/**
- * How a claimed call on the user's own account ended. One that ran, or may
- * have (its billing call went out), keeps the claim, so the same id never
- * sends it again; so does one whose job the offer made in its place took over
- * (`to`, that offer's id), which may have run and paid. One refused before
- * anything ran on either frees the id for a retry after a reconnect or a fixed
- * input. Never throws.
- */
-export async function settleAccountRun(
-  dataDir: string,
-  id: string,
-  ran: boolean | { to: string },
-  now: number = Date.now(),
-): Promise<void> {
-  const path = paymentPath(dataDir, id);
-  if (ran === false) {
-    await rm(path, { force: true }).catch(() => undefined);
-    return;
-  }
-  const at = new Date(now).toISOString();
-  const record = ran === true ? { state: 'account', at } : { state: 'switched', at, to: ran.to };
-  await writeFileAtomic(path, JSON.stringify(record), { mode: 0o600, dirMode: 0o700 }).catch(
-    () => undefined,
-  );
 }
 
 /**

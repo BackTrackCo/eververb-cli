@@ -1,16 +1,9 @@
 import { CliError } from '../lib/errors';
 import { normalised } from '../lib/name-match';
 import { paint } from '../lib/output';
-import {
-  editSources,
-  loadRawConfig,
-  readPersonalRouter,
-  type PartialConfig,
-  type SettingScope,
-} from '../lib/config';
+import { readPersonalRouter, type PartialConfig, type SettingScope } from '../lib/config';
 import type { CommandContext, CommandResult } from '../context';
 import {
-  BUILT_IN_SOURCE,
   ONLY_DIMENSIONS,
   POLICY_VERSION,
   ReplacementProvidersSchema,
@@ -45,7 +38,6 @@ import {
   type Named,
 } from '../router/identities';
 import { routerSettings, type ReplacementSetting, type RouterSettings } from '../router/settings';
-import { savedAccountsIn } from '../router/accounts/saved';
 import { persist, resolveFromContext } from './config';
 import {
   POLICY_INVALID_TEXT,
@@ -53,7 +45,6 @@ import {
   SAVED_HERE,
   SAVED_PREFIX,
   blockedBy,
-  connectedLabels,
   describeBlock,
   describeLimits,
   describeOnly,
@@ -67,7 +58,6 @@ import {
   onlyResetCommand,
   preferResetCommand,
   replacementSupport,
-  nameOf,
   namesCommand,
   scopeFlag,
   shellWord,
@@ -141,7 +131,7 @@ function usage(message: string, fix?: string, details?: unknown): never {
 
 /** The kinds each slot of an operation takes, for an unknown name's hint. */
 const SCOPE_KINDS: readonly TargetKind[] = ['task', 'category'];
-const PREFERRED_KINDS: readonly TargetKind[] = ['provider', 'service', 'source'];
+const PREFERRED_KINDS: readonly TargetKind[] = ['provider', 'service'];
 const CAPABILITY_KINDS: readonly TargetKind[] = ['category', 'task'];
 const WHO_KINDS: readonly TargetKind[] = ['provider', 'seller', 'service'];
 
@@ -362,17 +352,7 @@ function replacementNote({ router, support }: ReadBack): string {
     : `${REPLACEMENT_NAME} is on. ${support.why}`;
 }
 
-type Operation =
-  | 'prefer'
-  | 'only'
-  | 'block'
-  | 'unblock'
-  | 'reset'
-  | 'speed'
-  | 'replacement'
-  | 'fallback'
-  | 'connect'
-  | 'disconnect';
+type Operation = 'prefer' | 'only' | 'block' | 'unblock' | 'reset' | 'speed' | 'replacement';
 
 export interface Outcome {
   operation: Operation;
@@ -473,13 +453,11 @@ const said = (rule: RuleReadback) =>
 /* ------------------------------------------------------------------ prefer */
 
 /**
- * `eververb config prefer`: the order EverVerb tries allowed services in. With
- * `--task` or `--category`, that scope's ordered providers, services or
- * accounts; with `--source` alone (or `--global`), the account-wide order of
- * your accounts. Repeating it replaces the list at that scope and leaves every
- * other rule alone. A preference never forbids anything: other allowed
- * services remain the fallback. "Use my fal account for images" and "only use
- * my account for images" are both `prefer --category images --source fal`.
+ * `eververb config prefer`: the order EverVerb tries allowed services in, for
+ * one `--task` or `--category`: that scope's ordered providers or services.
+ * Repeating it replaces the list at that scope and leaves every other rule
+ * alone. A preference never forbids anything: other allowed services remain
+ * the fallback.
  */
 export async function runConfigPrefer(
   flags: ScopeFlags,
@@ -488,46 +466,47 @@ export async function runConfigPrefer(
 ): Promise<CommandResult> {
   if (flags.seller?.length) {
     usage(
-      'A preference names providers, services or your accounts: use --provider, --service or --source.',
+      'A preference names providers or services: use --provider or --service.',
       helpFor('prefer'),
     );
   }
-  const kinds = (['provider', 'service', 'source'] as const).filter((kind) => flags[kind]?.length);
+  const kinds = (['provider', 'service'] as const).filter((kind) => flags[kind]?.length);
   if (kinds.length === 0)
-    usage('Name what to prefer with --provider, --service or --source.', helpFor('prefer'));
+    usage('Name what to prefer with --provider or --service.', helpFor('prefer'));
   if (kinds.length > 1)
     usage(
-      'One preference is one kind: providers, services or accounts. Run prefer once for the kind you mean.',
+      'One preference is one kind: providers or services. Run prefer once for the kind you mean.',
     );
   const kind = one(kinds);
   const tasks = flags.task ?? [];
   const categories = flags.category ?? [];
   if (tasks.length + categories.length > 1)
     usage('A preference is for one task or one category: name it once.');
-  if (flags.global === true && tasks.length + categories.length > 0)
-    usage('--global and --task or --category name different scopes: use one.');
-  if (tasks.length + categories.length === 0 && kind !== 'source') {
+  if (tasks.length + categories.length === 0) {
     usage(
       `A ${kind} preference is for one task or category: add --task "<task>" or --category <category>.`,
-      'Only your accounts can be preferred across every task (--source without --task).',
+      helpFor('prefer'),
     );
   }
   const identities = await liveIdentities(ctx, deps);
-  const where =
-    tasks.length > 0
-      ? one(resolveAll(identities, [{ kind: 'task', name: one(tasks) }], SCOPE_KINDS))
-      : categories.length > 0
-        ? one(resolveAll(identities, [{ kind: 'category', name: one(categories) }], SCOPE_KINDS))
-        : undefined;
+  const where = one(
+    resolveAll(
+      identities,
+      [
+        tasks.length > 0
+          ? { kind: 'task', name: one(tasks) }
+          : { kind: 'category', name: one(categories) },
+      ],
+      SCOPE_KINDS,
+    ),
+  );
   const targets = resolveAll(identities, wantedOf(flags, [kind]), PREFERRED_KINDS).map(
     ({ target }) => target,
   );
   const scope: Scope =
-    where === undefined
-      ? { kind: 'global' }
-      : where.target.kind === 'task'
-        ? { kind: 'task', id: where.target.id }
-        : { kind: 'category', id: where.target.id };
+    where.target.kind === 'task'
+      ? { kind: 'task', id: where.target.id }
+      : { kind: 'category', id: where.target.id };
   const rule: PreferRule = { scope, targets };
   let after: SavedPolicy = { version: POLICY_VERSION };
   let replaced: PreferRule | undefined;
@@ -542,8 +521,8 @@ export async function runConfigPrefer(
   });
   const effective = describePrefer(rule, after, identities);
   const read = await readBack(ctx, deps);
-  const summary = summarizeRule(effective, identities, read.router.accounts.saved);
-  const names = either.format(targets.map((target) => nameOf(target, identities)));
+  const summary = summarizeRule(effective, identities);
+  const names = either.format(targets.map((target) => labelOf(target, identities)));
   return answer(
     {
       operation: 'prefer',
@@ -553,11 +532,7 @@ export async function runConfigPrefer(
       explanation: [`${SAVED_PREFIX} ${said(effective)}`, replacementNote(read)],
       human: {
         done: `${summary.name} ${summary.does}`,
-        said: [
-          targets.every(({ kind }) => kind === 'source')
-            ? `${targets.length === 1 ? 'Its plan pays' : 'Their plans pay'}. Other tools still run when ${names} can't do the job.`
-            : `Other tools still run when ${names} can't do the job.`,
-        ],
+        said: [`Other tools still run when ${names} can't do the job.`],
         ...(effective.inactive !== undefined ? { problems: [sentence(effective.inactive)] } : {}),
       },
       effective: [effective],
@@ -579,18 +554,13 @@ export async function runConfigPrefer(
  * tasks limits which tasks EverVerb does anywhere; `--task` with providers,
  * sellers or services limits who does that one task and leaves every other
  * task alone. Repeating it replaces the set for that scope and dimension;
- * other dimensions and blocks stay. There is no only for accounts.
+ * other dimensions and blocks stay.
  */
 export async function runConfigOnly(
   flags: ScopeFlags,
   ctx: CommandContext,
   deps: ConfigRulesDeps = {},
 ): Promise<CommandResult> {
-  if (flags.source?.length) {
-    usage(
-      'There is no only for accounts: "only use my account for X" is a preference, `eververb config prefer --category <X> --source <account>`. To stop EverVerb offering its own tools on its own: `eververb config block --source tenjin`.',
-    );
-  }
   const people = (['provider', 'seller', 'service'] as const).filter((kind) => flags[kind]?.length);
   if (people.length > 1) {
     usage(
@@ -753,8 +723,7 @@ export async function runConfigBlock(
     return withPolicy(existing, after);
   });
   const read = await readBack(ctx, deps);
-  const accounts = connectedLabels(read.router);
-  const effective = targets.map((target) => describeBlock(target, identities, accounts));
+  const effective = targets.map((target) => describeBlock(target, identities));
   const wasActive = new Set(
     describeRules(before, identities)
       .filter(({ inactive }) => inactive === undefined)
@@ -776,15 +745,14 @@ export async function runConfigBlock(
       ? { said: already.map(sentence) }
       : {
           done: `Blocked ${list.format(added.map((target) => blockName(target, identities)))}`,
-          said: [blockMeans(added, identities, accounts), ...already.map(sentence)],
+          said: [blockMeans(added, identities), ...already.map(sentence)],
           problems: nowInactive.map(
-            (rule) =>
-              `This makes a saved rule inactive: ${summarizeRule(rule, identities, read.router.accounts.saved).short}`,
+            (rule) => `This makes a saved rule inactive: ${summarizeRule(rule, identities).short}`,
           ),
         };
   const explanation = [
     ...added
-      .map((target) => describeBlock(target, identities, accounts).text)
+      .map((target) => describeBlock(target, identities).text)
       .map((text, index) => (index === 0 ? `${SAVED_PREFIX} ${text}` : text)),
     ...targets
       .filter((target) => !fresh.has(targetKey(target)))
@@ -814,35 +782,25 @@ export async function runConfigBlock(
   );
 }
 
-/** A blocked target as a reply names it: "Firecrawl", "your fal account". */
+/** A blocked target as a reply names it: "Firecrawl", "EverVerb's own tools". */
 function blockName(target: Target, identities: Identities | undefined): string {
-  if (target.kind !== 'source') return labelOf(target, identities);
-  return target.id === BUILT_IN_SOURCE
-    ? "EverVerb's own tools"
-    : `your ${labelOf(target, identities)} account`;
+  return target.kind === 'source' ? "EverVerb's own tools" : labelOf(target, identities);
 }
 
 /** What a block means, in one line: what stops, and that asking by name still works. */
-function blockMeans(
-  added: readonly Target[],
-  identities: Identities | undefined,
-  accounts: readonly string[],
-): string {
+function blockMeans(added: readonly Target[], identities: Identities | undefined): string {
   const BY_NAME = 'You can still ask for one by name.';
   if (added.length > 1) return `EverVerb won't offer them on its own. ${BY_NAME}`;
   const target = added[0]!;
-  if (target.kind === 'source' && target.id === BUILT_IN_SOURCE) {
-    return accounts.length > 0
-      ? `EverVerb now offers only your ${list.format(accounts)} ${accounts.length === 1 ? 'account' : 'accounts'}. Ask for one of EverVerb's tools by name to use it.`
-      : 'With no connected accounts, EverVerb offers nothing on its own for now. Ask for a tool by name to use it.';
-  }
+  if (target.kind === 'source')
+    return 'EverVerb offers nothing on its own for now. Ask for a tool by name to use it.';
   if (target.kind === 'category') {
     const jobs = tasksOf(target.id, identities).length;
     return `EverVerb won't offer ${jobs > 0 ? `its ${jobs} kinds of job` : 'anything in it'} on its own, or any added later. You can still ask by name.`;
   }
   if (target.kind === 'task')
     return "EverVerb won't offer it on its own, whoever could do it. You can still ask by name.";
-  const tools = target.kind === 'source' ? 0 : servicesNaming(target, identities).length;
+  const tools = servicesNaming(target, identities).length;
   return tools > 1
     ? `EverVerb won't offer its ${tools} tools on its own. ${BY_NAME}`
     : "EverVerb won't offer it on its own. You can still ask for it by name.";
@@ -973,9 +931,8 @@ function savedScope(
 
 /**
  * `eververb config reset`: removes exactly the rule it names, offline.
- * `--preference`: a task's or category's preference, or the account-wide one
- * (`--global`), or with `--source` (or `--provider`, `--service`) just those
- * targets from it. `--restriction`: a task's (or `--global`) only rules, or
+ * `--preference`: a task's or category's preference, or with `--provider` or
+ * `--service` just those targets from it. `--restriction`: a task's (or `--global`) only rules, or
  * with `--dimension` just one of them. `--capabilities`: the global task and
  * category limit. `--all`: every saved routing rule, readable or not. Blocks
  * go with unblock, automatic use with `replacement off`, speed with `speed
@@ -997,7 +954,7 @@ export async function runConfigReset(
   }
   const mode = one(modes);
   const scopes = wantedOf(flags, ['task', 'category']);
-  const targets = wantedOf(flags, ['provider', 'service', 'source', 'seller']);
+  const targets = wantedOf(flags, ['provider', 'service', 'seller']);
   if (scopes.length > 1) usage('Reset one scope at a time: name one task or one category.');
   if (flags.global === true && scopes.length > 0)
     usage('--global and --task or --category name different scopes: use one.');
@@ -1024,12 +981,9 @@ export async function runConfigReset(
   }
   if (mode === 'preference') {
     if (targets.some(({ kind }) => kind === 'seller'))
-      usage('A preference holds providers, services or accounts.');
-    if (scopes.length === 0 && flags.global !== true && targets.length === 0)
-      usage(
-        'Say which preference: --task "<task>", --category <category>, --global, or --source <account>.',
-        helpFor('reset'),
-      );
+      usage('A preference holds providers or services.');
+    if (scopes.length === 0)
+      usage('Say which preference: --task "<task>" or --category <category>.', helpFor('reset'));
   }
 
   const identities = await cachedIdentities(ctx.dataDir);
@@ -1088,23 +1042,18 @@ export async function runConfigReset(
       });
     }
     // --preference
-    const scope: Scope | undefined =
-      named !== undefined
-        ? savedScope(
-            named,
-            prefer.map(({ scope: s }) => s),
-            identities,
-          )
-        : { kind: 'global' };
+    const wantedScope = one(scopes);
+    const scope = savedScope(
+      wantedScope,
+      prefer.map(({ scope: s }) => s),
+      identities,
+    );
     const entry =
       scope === undefined
         ? undefined
         : prefer.find((candidate) => scopeKey(candidate.scope) === scopeKey(scope));
     if (entry === undefined) {
-      missing =
-        named !== undefined
-          ? `There is no saved preference for ${named.name} to reset.`
-          : 'There is no saved account-wide preference to reset.';
+      missing = `There is no saved preference for ${wantedScope.name} to reset.`;
       return existing;
     }
     touched.push(entry);
@@ -1172,9 +1121,7 @@ export async function runConfigReset(
 function recreate(rule: OnlyRule | PreferRule): string {
   const targets = rule.targets.map((target) => flagFor(target)).join(' ');
   if ('dimension' in rule) return `eververb config only ${scopeFlag(rule.scope)} ${targets}`;
-  // An account-wide preference is `--source` alone, with no `--global`.
-  const where = rule.scope.kind === 'global' ? '' : scopeFlag(rule.scope);
-  return ['eververb config prefer', where, targets].filter((part) => part.length > 0).join(' ');
+  return `eververb config prefer ${scopeFlag(rule.scope)} ${targets}`;
 }
 
 function describeRemoved(
@@ -1186,9 +1133,7 @@ function describeRemoved(
     const [first] = removed;
     if (first !== null && typeof first === 'object' && 'scope' in first) {
       const rule = first as PreferRule;
-      return rule.scope.kind === 'global'
-        ? 'your account-wide preference'
-        : `your preference for ${labelOf({ kind: rule.scope.kind, id: rule.scope.id }, identities)}`;
+      return `your preference for ${rule.scope.kind === 'global' ? 'every job' : labelOf(rule.scope, identities)}`;
     }
     return `${list.format((removed as Target[]).map((target) => labelOf(target, identities)))} from that preference`;
   }
@@ -1386,7 +1331,6 @@ export async function runConfigReplacement(
           `${SAVED_PREFIX} ${REPLACEMENT_NAME} is on${scope !== undefined ? `, only when EverVerb picks ${either.format(scope.map((target) => labelOf(target, identities)))}` : ' for any allowed provider'}.`,
           'When EverVerb picks a service for a web search or page fetch your agent is about to make, it runs that pick in place of the search or fetch instead of offering it first, so each one is a charge you are not asked about separately. Each one names the service, its price and the search or fetch it answered.',
           `Your limits still apply (${limits.perCall} a call, ${limits.daily === null ? 'no daily limit' : `${limits.daily} a day`}, EverVerb balance): a call over them is not run in place; it is offered as usual and asks first.`,
-          accountsNote(router, scope !== undefined),
           'This picks no provider ahead of another and changes nothing about what is allowed: add a preference or a rule for that.',
           support.why,
         ];
@@ -1428,115 +1372,5 @@ export async function runConfigReplacement(
     deps,
     identities,
     read,
-  );
-}
-
-/**
- * WHAT AUTOMATIC USE DOES WITH THE USER'S CONNECTED ACCOUNTS (vraspar,
- * 2026-10-23): it runs them too, and their own plans pay, outside the limits
- * above. Named when some are connected; a provider choice applies to them as
- * to any pick, which the router decides.
- */
-function accountsNote(router: RouterSettings, narrowed: boolean): string {
-  const names = router.accounts.saved
-    .filter((account) => account.mapped === true && router.accounts.connected.includes(account.id))
-    .map(({ label }) => label);
-  const within = narrowed ? ' within the same provider choice' : '';
-  if (names.length === 0)
-    return `An account you connect with \`eververb connect\` runs this way too${within}, and its own plan pays, not the EverVerb balance.`;
-  const yours = `your ${new Intl.ListFormat('en', { type: 'conjunction' }).format(names)} ${names.length === 1 ? 'account' : 'accounts'}`;
-  return `It also runs ${yours} this way${within}: those calls bill your own plan, not the EverVerb balance, and don't count toward these limits.`;
-}
-
-/* ---------------------------------------------------------------- fallback */
-
-/**
- * `eververb config fallback on|off --source <account>`: what happens when one
- * of the user's connected accounts refuses a call (its sign-in expired, or its
- * plan or rate limit ran out). Off, the default: the call stops and offers
- * EverVerb's own tool for the job with its price, which runs only when the user
- * picks it. On: that tool runs in its place, from the EverVerb balance within
- * its limits, and the receipt says so. Saved on the account's own entry, so it
- * stays across a reconnect and goes with a disconnect. Works offline.
- */
-export async function runConfigFallback(
-  args: { state: string; source?: string[] },
-  ctx: CommandContext,
-  deps: ConfigRulesDeps = {},
-): Promise<CommandResult> {
-  if (args.state !== 'on' && args.state !== 'off')
-    usage(
-      `fallback takes on or off; got "${args.state}".`,
-      'eververb config fallback on --source apify',
-    );
-  const names = (args.source ?? []).map((name) => name.trim()).filter((name) => name.length > 0);
-  if (names.length !== 1)
-    usage(
-      'Name one connected account with --source.',
-      'eververb config fallback on --source apify',
-    );
-  const wanted = names[0]!.toLowerCase();
-  const find = (router: unknown) =>
-    savedAccountsIn(router).find(
-      (account) => account.id === wanted || account.label.toLowerCase() === wanted,
-    );
-  const before = find((await loadRawConfig(ctx.dataDir)).router);
-  if (before === undefined) {
-    usage(
-      `"${names[0]}" isn't one of your connected accounts, so nothing was saved.`,
-      'Connect it first with `eververb connect <name>`.',
-    );
-  }
-  const on = args.state === 'on';
-  await persist(ctx.dataDir, (existing) =>
-    editSources(existing, (saved) =>
-      saved.map((entry) => {
-        if (entry.id !== before.id) return entry;
-        const next = { ...entry };
-        if (on) next.onRefusal = 'tenjin';
-        else delete next.onRefusal;
-        return next;
-      }),
-    ),
-  );
-  const after = find((await loadRawConfig(ctx.dataDir)).router) ?? before;
-  const { label, id } = after;
-  const changed = (before.onRefusal === 'tenjin') !== on;
-  const human: Reply = !changed
-    ? { said: [`Fallback is already ${args.state} for ${label}.`] }
-    : on
-      ? {
-          done: `Fallback on for ${label}`,
-          said: [
-            `When ${label} refuses a call, EverVerb's own tool runs instead, on your EverVerb balance.`,
-          ],
-        }
-      : {
-          done: `Fallback off for ${label}`,
-          said: [
-            `When ${label} refuses a call, EverVerb offers its own tool and runs it only when you say so.`,
-          ],
-        };
-  const explanation = on
-    ? [
-        `${SAVED_PREFIX} when your ${label} account refuses a call (its sign-in expired, or its plan or rate limit ran out), EverVerb runs its own tool for the same job instead. It is paid from your EverVerb balance within your limits, and the receipt says so.`,
-        `A call your ${label} account ran and then failed is never run again on EverVerb's tool: your ${label} plan may already have paid for it.`,
-      ]
-    : [
-        `${SAVED_PREFIX} when your ${label} account refuses a call, EverVerb stops and offers its own tool for the job with its price, and runs it only when you say so.`,
-      ];
-  return answer(
-    {
-      operation: 'fallback',
-      changed,
-      scope: 'user',
-      explanation,
-      human,
-      ...(on ? { reset: `eververb config fallback off --source ${id}` } : {}),
-      extra: { account: { id, label, onRefusal: on ? 'tenjin' : 'ask' } },
-    },
-    ctx,
-    deps,
-    await cachedIdentities(ctx.dataDir),
   );
 }

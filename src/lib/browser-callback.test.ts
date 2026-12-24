@@ -1,8 +1,8 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CliError } from '../../lib/errors';
-import { openRedirect } from './loopback';
+import { CliError } from './errors';
+import { openRedirect } from './browser-callback';
 
 /**
  * The redirect listener, on a real 127.0.0.1 socket the test opens and closes

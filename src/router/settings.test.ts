@@ -59,7 +59,6 @@ describe('routerSettings', () => {
           hash: DEFAULT_HASH,
         },
       },
-      accounts: { saved: [], connected: [] },
     });
   });
 
@@ -373,6 +372,38 @@ describe('the personal settings', () => {
       hasRules: false,
       settings: { version: 1, policy: {}, sources: ['tenjin'], hash: DEFAULT_HASH },
     });
+  });
+
+  /** An older version saved connected accounts in `router.sources` and rules
+   *  that named them. Neither may reach the router, nor make the person's
+   *  other rules unreadable. */
+  it('leaves out accounts an older version connected, and keeps every other rule', () => {
+    const sources = [{ id: 'apify', label: 'Apify', mcpUrl: 'https://mcp.apify.com' }];
+    const account = { kind: 'source', id: 'apify' };
+    const onlyAccounts = personalSettings({
+      sources,
+      policy: { version: 1, prefer: [{ scope: { kind: 'global' }, targets: [account] }] },
+    });
+    expect(onlyAccounts.wire).toEqual({
+      status: 'ok',
+      hasRules: false,
+      settings: { version: 1, policy: {}, sources: ['tenjin'], hash: DEFAULT_HASH },
+    });
+    const block = [
+      { kind: 'provider', id: 'firecrawl' },
+      { kind: 'source', id: 'tenjin' },
+    ];
+    const mixed = personalSettings({
+      sources,
+      policy: {
+        version: 1,
+        block: [...block, account],
+        prefer: [rule, { scope: { kind: 'category', id: 'images' }, targets: [account] }],
+      },
+    });
+    const clean = personalSettings({ policy: { version: 1, block, prefer: [rule] } });
+    expect(mixed.policy).toEqual(clean.policy);
+    expect(mixed.wire).toEqual(clean.wire);
   });
 
   it('sends automatic use only when it is on, and hashes it with the rules', () => {

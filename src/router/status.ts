@@ -6,26 +6,24 @@ import { describeWallet, resolveWalletProvider } from '../lib/wallet';
 import { readSpendSummary } from '../lib/wallet/spend';
 import type { CommandContext, CommandResult } from '../context';
 import { balanceReader, lowBalance } from '../commands/balance';
-import { connectedLabels, describeRules, summarizeRule } from '../commands/config-readback';
+import { describeRules, summarizeRule } from '../commands/config-readback';
 import { dollars } from '../commands/fund-watch';
 import { channelCredit, routingSpent } from './channel-credit';
 import { ROUTING_DEPOSIT_KEY, SUGGESTED_FUND_USD } from './fee';
-import { accountJobs, cachedIdentities, labelOf, type Identities } from './identities';
+import { cachedIdentities, labelOf, type Identities } from './identities';
 import {
   NO_MODEL_REFUNDS,
   readModelRefundSummary,
   refundsElsewhereLines,
   refundsWaitingLines,
 } from './model-refund';
-import { readVaultHeader } from './accounts/vault';
 import { routerSettings, type RouterSettings } from './settings';
 import { BUILT_IN_SOURCE, type Target } from './settings-wire';
 
 /**
- * `eververb status`: THE FOUR THINGS A USER SEES (plan 37), led by one line
+ * `eververb status`: WHAT A USER SEES, led by one line
  * saying whether EverVerb is on: the balance, today's spend against the daily
- * limit with the per-call limit beside it (both on the EverVerb balance only),
- * the connected accounts, and the settings in a few words. Each row is one
+ * limit with the per-call limit beside it, and the settings in a few words. Each row is one
  * line, a dim command beside it only where there is a next step, and each
  * problem one `! ` line at the end with its fix. What lookups cost, the
  * routing credit and the requests still open are in `--json`.
@@ -44,11 +42,6 @@ import { BUILT_IN_SOURCE, type Target } from './settings-wire';
  * money. A routing deposit is not a lookup: `--json` keeps it apart from what
  * lookups cost, with what the channel still holds. It still counts toward the
  * daily limit, like any automatic payment.
- *
- * THE USER'S OWN ACCOUNTS are listed with who pays for them: their own plans,
- * never counted in the limits on the EverVerb balance. Read from the config,
- * each sign-in's plaintext header and the identities read kept on disk, with
- * no key, keychain or network.
  */
 
 export interface StatusDeps {
@@ -145,18 +138,12 @@ const either = new Intl.ListFormat('en', { type: 'disjunction' });
  *  reads them back: blocks, only rules, preferences, then the switches. What
  *  `--json` carries; the human row is {@link settingsRow}'s. */
 export function settingsPhrases(
-  router: Pick<RouterSettings, 'policy' | 'nativeReplacement' | 'accounts'>,
+  router: Pick<RouterSettings, 'policy' | 'nativeReplacement'>,
   identities: Identities | undefined,
 ): { status: 'ok'; phrases: string[] } | { status: 'invalid' } {
   const { policy } = router;
   if (policy.status === 'invalid') return { status: 'invalid' };
-  const accounts = new Map(router.accounts.saved.map(({ id, label }) => [id, label]));
-  const name = (target: Target) => {
-    const label = labelOf(target, identities);
-    return target.kind === 'source' && label === target.id
-      ? (accounts.get(target.id) ?? label)
-      : label;
-  };
+  const name = (target: Target) => labelOf(target, identities);
   const scoped = (scope: { kind: string; id?: string }) =>
     scope.kind === 'global' || scope.id === undefined
       ? ''
@@ -182,60 +169,12 @@ export function settingsPhrases(
     }
     for (const rule of prefer) {
       const names = list.format(rule.targets.map(name));
-      phrases.push(
-        rule.scope.kind === 'global'
-          ? `your ${names} first`
-          : `prefer ${names}${scoped(rule.scope)}`,
-      );
+      phrases.push(`prefer ${names}${scoped(rule.scope)}`);
     }
     if (preferSpeed === true) phrases.push('faster paid tools where they are as accurate');
   }
   if (router.nativeReplacement.mode !== 'off') phrases.push("EverVerb's picks run automatically");
   return { status: 'ok', phrases };
-}
-
-/** One saved account, as status reads it. */
-export interface AccountStatus {
-  id: string;
-  label: string;
-  /** In the account-wide preference: set to come first for its jobs. */
-  preferred: boolean;
-  /** `ok`; `expired`: a refresh was refused; `signed_out`: no sign-in here. */
-  signIn: 'ok' | 'expired' | 'signed_out';
-  onRefusal: 'tenjin' | 'ask';
-  /** Its jobs, for a mapped account, by name. */
-  jobs: string[];
-  /** Tools its maps call that this account lacks: jobs that need them are left out. */
-  missingTools: string[];
-}
-
-/** Every saved account, from local state alone. */
-async function accountStatuses(
-  dataDir: string,
-  router: Pick<RouterSettings, 'policy' | 'accounts'>,
-  identities: Identities | undefined,
-): Promise<AccountStatus[]> {
-  const global =
-    router.policy.status === 'ok'
-      ? router.policy.saved.prefer?.find(({ scope }) => scope.kind === 'global')
-      : undefined;
-  const preferred = new Set(
-    global?.targets.filter(({ kind }) => kind === 'source').map(({ id }) => id) ?? [],
-  );
-  return Promise.all(
-    router.accounts.saved.map(async (account) => {
-      const header = await readVaultHeader(dataDir, account.id).catch(() => null);
-      return {
-        id: account.id,
-        label: account.label,
-        preferred: preferred.has(account.id),
-        signIn: header === null ? 'signed_out' : header.state === 'expired' ? 'expired' : 'ok',
-        onRefusal: account.onRefusal ?? 'ask',
-        jobs: account.mapped === true ? accountJobs(account.id, identities) : [],
-        missingTools: header?.missingTools ?? [],
-      } satisfies AccountStatus;
-    }),
-  );
 }
 
 /** One status row: a label, its value, and a dim next command or detail. */
@@ -249,48 +188,6 @@ interface Row {
   hint?: string;
   /** Dim words right after the value, not lined up. */
   after?: string;
-}
-
-/** Each connected account, `fal ✓`, or what it needs; and the problem lines
- *  that say how to fix one. Local state only: no account is asked. */
-function accountsRow(
-  ctx: CommandContext,
-  accounts: readonly AccountStatus[],
-): { row: Row; problems: string[] } {
-  if (accounts.length === 0)
-    return {
-      row: { label: 'Accounts', value: 'none yet', hint: 'eververb connect fal' },
-      problems: [],
-    };
-  const needs = (account: AccountStatus) =>
-    account.signIn === 'expired'
-      ? 'sign-in expired'
-      : account.signIn === 'signed_out'
-        ? 'not signed in here'
-        : undefined;
-  const entries = accounts.map((account) => {
-    const need = needs(account);
-    return need === undefined
-      ? { value: `${account.label} ✓`, styled: `${account.label} ${paint(ctx.io, 'green', '✓')}` }
-      : {
-          value: `${account.label} ! ${need}`,
-          styled: `${account.label} ${paint(ctx.io, 'yellow', `! ${need}`)}`,
-        };
-  });
-  return {
-    row: {
-      label: 'Accounts',
-      value: entries.map(({ value }) => value).join(' · '),
-      styled: entries.map(({ styled }) => styled).join(' · '),
-    },
-    problems: accounts.flatMap(({ id, label, signIn }) =>
-      signIn === 'expired'
-        ? [`${label}'s sign-in expired: eververb connect ${id}`]
-        : signIn === 'signed_out'
-          ? [`${label} isn't signed in on this machine: eververb connect ${id}`]
-          : [],
-    ),
-  };
 }
 
 /** The most the settings row spells out before it counts the rules instead. */
@@ -309,11 +206,8 @@ function settingsRow(
       problems: ["Your settings can't be read, so EverVerb won't route: eververb config shows why"],
     };
   }
-  const rules =
-    router.policy.status === 'ok'
-      ? describeRules(router.policy.saved, identities, connectedLabels(router))
-      : [];
-  const phrases = rules.map((rule) => summarizeRule(rule, identities, router.accounts.saved).short);
+  const rules = router.policy.status === 'ok' ? describeRules(router.policy.saved, identities) : [];
+  const phrases = rules.map((rule) => summarizeRule(rule, identities).short);
   const automatic = router.nativeReplacement.mode !== 'off' ? ['automatic picks on'] : [];
   const all = [...phrases, ...automatic];
   if (all.length === 0)
@@ -326,7 +220,7 @@ function settingsRow(
   return { row: { label, value }, problems: [] };
 }
 
-/** Labels line up at this width: `Accounts   `. */
+/** Labels line up at this width: `Settings   `. */
 const LABEL_WIDTH = 11;
 
 /** The rows, labels and next commands lined up. */
@@ -357,11 +251,7 @@ export async function runRouterStatus(
     0n,
   );
   const power = await onOrPaused(ctx, deps.cwd ?? process.cwd());
-  // THE USER'S OWN ACCOUNTS AND SETTINGS, from local state: their plans pay,
-  // so the limits above never count them.
   const identities = await cachedIdentities(ctx.dataDir);
-  const accounts =
-    power.router !== undefined ? await accountStatuses(ctx.dataDir, power.router, identities) : [];
   const saved =
     power.router !== undefined
       ? settingsPhrases(power.router, identities)
@@ -420,7 +310,6 @@ export async function runRouterStatus(
       ...(refunds.waiting.length > 0 ? { waiting: refunds.waiting } : {}),
     },
     caps: { maxAutoSpend: toMoney(capAtomic.toString()) },
-    accounts,
     settings: saved,
     inFlight: (ledger?.reservations ?? []).map((r) => ({
       amount: toMoney(r.amountAtomic),
@@ -461,13 +350,11 @@ export async function runRouterStatus(
         ? '· every call asks first'
         : `· up to $${formatUsdDisplay(capAtomic.toString())} a call`,
   };
-  const accountsShown = accountsRow(ctx, accounts);
   const settingsShown = settingsRow(power.router, identities);
   const problems = [
     ...(wallet !== null && wallet.atomic === null
       ? ["Your balance couldn't be read just now: eververb balance tries again"]
       : []),
-    ...accountsShown.problems,
     ...settingsShown.problems,
   ];
   return {
@@ -491,7 +378,6 @@ export async function runRouterStatus(
           : []),
         ...refundsElsewhereLines(refunds).map((value) => ({ label: 'Refunds', value })),
         ...refundsWaitingLines(refunds).map((value) => ({ label: 'Refunds', value })),
-        accountsShown.row,
         settingsShown.row,
       ]),
       ...(problems.length > 0 ? ['', ...problems.map((problem) => yellow(`! ${problem}`))] : []),

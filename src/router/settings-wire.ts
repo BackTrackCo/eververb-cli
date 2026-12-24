@@ -51,7 +51,6 @@ export const SETTINGS_LIMITS = {
   only: 32,
   prefer: 64,
   targets: 16,
-  sources: 16,
 } as const;
 
 /** The hash the CLI computes and the server echoes, never recomputes. */
@@ -133,8 +132,9 @@ const DIMENSION_KINDS: Record<OnlyDimension, readonly TargetKind[]> = {
   service: ['service'],
 };
 
-/** The kinds a preference may list. A global one lists sources alone, which
- *  {@link policyProblems} checks on its own. */
+/** The kinds a preference may list. `source` is read only so that a rule an
+ *  older version saved for a connected account does not make the rest of the
+ *  rules unreadable: {@link withoutAccounts} drops it. */
 const PREFER_KINDS: readonly TargetKind[] = ['provider', 'service', 'source'];
 
 function duplicates<T>(values: readonly T[], key: (value: T) => string): number[] {
@@ -154,9 +154,8 @@ function duplicates<T>(values: readonly T[], key: (value: T) => string): number[
  * for one scope and dimension, a duplicate `prefer` entry for one scope, and
  * a target named twice in one list. Each list is homogeneous: an `only` rule's
  * targets are its dimension's kind (categories and tasks for `capability`); a
- * preference's are all one kind of provider, service or source, and a global
- * preference holds sources only. There is no source `only`: "only use my
- * account for X" is a preference.
+ * preference's are all one kind of provider or service, for one task or
+ * category.
  */
 export function policyProblems(policy: Pick<SavedPolicy, 'block' | 'only' | 'prefer'>): Problem[] {
   const problems: Problem[] = [];
@@ -199,18 +198,18 @@ export function policyProblems(policy: Pick<SavedPolicy, 'block' | 'only' | 'pre
     if (kinds.size > 1)
       problems.push({
         path: ['prefer', index, 'targets'],
-        message: 'a preference lists one kind: providers, services or accounts',
+        message: 'a preference lists one kind: providers or services',
       });
     rule.targets.forEach((target, at) => {
       if (!PREFER_KINDS.includes(target.kind))
         problems.push({
           path: ['prefer', index, 'targets', at],
-          message: 'a preference names providers, services or accounts',
+          message: 'a preference names providers or services',
         });
       else if (rule.scope.kind === 'global' && target.kind !== 'source')
         problems.push({
           path: ['prefer', index, 'targets', at],
-          message: 'an every-task preference names accounts only',
+          message: 'a preference is for one task or category',
         });
     });
     for (const at of duplicates(rule.targets, targetKey))
@@ -281,7 +280,34 @@ export const SavedPolicySchema = SavedPolicyShapeSchema.superRefine((policy, ctx
   }
   for (const { message, path } of policyProblems(policy))
     ctx.addIssue({ code: 'custom', message, path });
-});
+}).transform(withoutAccounts);
+
+/**
+ * THE RULES WITH NO CONNECTED ACCOUNT IN THEM. Versions before this one could
+ * save a preference or a block for an account the user connected with
+ * `eververb connect`. No account runs through EverVerb any more, so such a
+ * target names nothing: it is dropped wherever rules are read, a preference
+ * that held only accounts goes with it, and the next saved change leaves it
+ * out of the file. A block on EverVerb's own tools stays.
+ */
+function withoutAccounts(policy: SavedPolicy): SavedPolicy {
+  const usable = ({ kind, id }: Target) => kind !== 'source' || id === BUILT_IN_SOURCE;
+  return {
+    ...policy,
+    ...(policy.block !== undefined ? { block: policy.block.filter(usable) } : {}),
+    ...(policy.prefer !== undefined
+      ? {
+          prefer: policy.prefer
+            .map((rule) => ({
+              ...rule,
+              targets: rule.targets.filter(({ kind }) => kind !== 'source'),
+            }))
+            .filter(({ targets }) => targets.length > 0),
+        }
+      : {}),
+  };
+}
+
 /** The saved rules, as `router.policy` holds them. */
 export type SavedPolicy = z.infer<typeof SavedPolicyShapeSchema>;
 
@@ -309,14 +335,12 @@ export function hasRules(policy: WirePolicy): boolean {
 
 /**
  * THE `settings` FIELD every routing call sends, also when the user has no
- * rules: the normalized policy, automatic use when it is on, the sources
- * usable on this machine (exactly EverVerb's own until accounts land), and
- * their hash.
+ * rules: the normalized policy, automatic use when it is on, the one
+ * source there is, EverVerb's own tools, and their hash.
  */
 export function wireSettings(
   saved: SavedPolicy | undefined,
   replacement: SavedReplacement,
-  sources: readonly string[] = [BUILT_IN_SOURCE],
 ): WireSettings {
   const fields: Omit<WireSettings, 'hash'> = {
     version: SETTINGS_VERSION,
@@ -329,7 +353,7 @@ export function wireSettings(
           },
         }
       : {}),
-    sources: [...sources],
+    sources: [BUILT_IN_SOURCE],
   };
   return { ...fields, hash: settingsHash(fields) };
 }

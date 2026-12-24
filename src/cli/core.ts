@@ -316,7 +316,7 @@ Examples:
     .description(
       'List every name a rule can use, by kind, with the id to type after its flag. A word filters them; case, spaces and a typo are fine.',
     )
-    .option('--kind <kind>', 'only one kind: task, category, provider, seller, service or account')
+    .option('--kind <kind>', 'only one kind: task, category, provider, seller, service or source')
     .addHelpText(
       'after',
       configExamples(['names', 'names firecrawl', 'names --kind task'], SETTINGS_DOCS),
@@ -664,7 +664,6 @@ Change what EverVerb offers on its own
 Switches
   speed on|off                  also offer faster paid tools
   replacement on|off            run EverVerb's picks automatically (Claude Code)
-  fallback on|off               use EverVerb's tool when your account refuses
 
 Values
   get <key> / set <key> <value>
@@ -711,7 +710,7 @@ const TARGET_FLAGS: Record<TargetKind, string> = {
   provider: 'a provider, such as exa (repeatable)',
   seller: 'who sells the call, such as stableenrich (repeatable)',
   service: 'one service, such as exa-search (repeatable)',
-  source: "one of your accounts, or tenjin for EverVerb's own tools (repeatable)",
+  source: "tenjin, for EverVerb's own tools",
 };
 
 /**
@@ -753,29 +752,24 @@ function registerConfigRules(config: Command, reg: Registration): void {
 
   targetOptions(
     addGlobalFlags(config.command('prefer')),
-    ['task', 'category', 'provider', 'service', 'source'],
+    ['task', 'category', 'provider', 'service'],
     ['task', 'category'],
   )
     .summary('try something first')
     .description(
-      'Try what you name first, in order: for one task or category, or with --source alone for every job. Other allowed tools stay the fallback.',
+      'Try what you name first, in order: for one task or category. Other allowed tools stay the fallback.',
     )
-    .option('--global', 'the account-wide preference (with --source)')
     .addHelpText(
       'after',
       configExamples([
         'prefer --task "web research" --provider exa',
-        'prefer --category images --source fal',
-        'prefer --source apify',
+        'prefer --category images --provider fal',
       ]),
     )
     .action(async function (this: Command) {
       const o = this.opts();
       await runCommand('config.prefer', this, async (ctx) =>
-        (await rules()).runConfigPrefer(
-          { ...targetFlags(o), ...(o.global === true ? { global: true } : {}) },
-          ctx,
-        ),
+        (await rules()).runConfigPrefer(targetFlags(o), ctx),
       );
     });
 
@@ -812,7 +806,7 @@ function registerConfigRules(config: Command, reg: Registration): void {
   targetOptions(addGlobalFlags(config.command('block')), all)
     .summary('never offer something on its own')
     .description(
-      'Never offer what you name on its own: a provider, seller, service, task, category or account. You or your agent can still ask for it by name.',
+      "Never offer what you name on its own: a provider, seller, service, task or category, or tenjin for EverVerb's own tools. You or your agent can still ask for it by name.",
     )
     .addHelpText(
       'after',
@@ -848,13 +842,12 @@ function registerConfigRules(config: Command, reg: Registration): void {
     'category',
     'provider',
     'service',
-    'source',
   ])
     .summary('remove a rule, or --all of them')
     .description(
       'Remove the one rule you name: a --preference, a --restriction (an only rule), the --capabilities limit, or --all of them, blocks included. Works offline.',
     )
-    .option('--global', 'the account-wide preference, or the global restrictions')
+    .option('--global', 'the global restrictions')
     .option('--preference', 'reset a preference')
     .option('--restriction', 'reset only rules')
     .option(
@@ -925,26 +918,6 @@ function registerConfigRules(config: Command, reg: Registration): void {
             ...(Array.isArray(o.provider) ? { provider: o.provider as string[] } : {}),
             ...(o.allProviders === true ? { allProviders: true } : {}),
           },
-          ctx,
-        ),
-      );
-    });
-
-  addGlobalFlags(config.command('fallback <state>'))
-    .summary("use EverVerb's tool when your account refuses: on or off")
-    .description(
-      "When one of your accounts refuses a call, on runs EverVerb's own tool in its place, from your EverVerb balance within your limits. off (the default) offers it and asks first.",
-    )
-    .option('--source <account>', 'the connected account, such as apify', collect)
-    .addHelpText(
-      'after',
-      configExamples(['fallback on --source apify', 'fallback off --source apify']),
-    )
-    .action(async function (this: Command, state: string) {
-      const o = this.opts();
-      await runCommand('config.fallback', this, async (ctx) =>
-        (await rules()).runConfigFallback(
-          { state, ...(Array.isArray(o.source) ? { source: o.source as string[] } : {}) },
           ctx,
         ),
       );

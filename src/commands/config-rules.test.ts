@@ -37,7 +37,7 @@ const IDENTITIES = JSON.parse(
   providers: { id: string; label: string }[];
   tasks: { id: string; label: string; category: string; speed?: true }[];
 };
-/** The fixture, with an account the user connected and a look-alike provider. */
+/** The fixture, with an account the router may still list and a look-alike provider. */
 const WITH_FAL = {
   ...IDENTITIES,
   sources: [...IDENTITIES.sources, { id: 'fal', label: 'fal' }],
@@ -126,20 +126,35 @@ describe('eververb config prefer', () => {
     expect(String(data(result).explanation)).not.toMatch(/x402|USDC|wallet|Jev/);
   });
 
-  it('saves "use my fal account for images" as a category preference that leaves the rest alone', async () => {
-    await runConfigPrefer({ task: ['web research'], provider: ['exa'] }, ctx(), online());
+  it('saves a category preference beside a task one, and drops an account an older version saved', async () => {
+    const mine = {
+      scope: { kind: 'task', id: 'web research' },
+      targets: [{ kind: 'provider', id: 'exa' }],
+    };
+    await writeFile(
+      join(dir, 'config.json'),
+      JSON.stringify({
+        router: {
+          policy: {
+            version: 1,
+            prefer: [
+              mine,
+              { scope: { kind: 'global' }, targets: [{ kind: 'source', id: 'apify' }] },
+            ],
+          },
+        },
+      }),
+    );
     const result = await runConfigPrefer(
-      { category: ['images'], source: ['fal'] },
+      { category: ['images'], provider: ['exa'] },
       ctx(),
       online(),
     );
     expect(((await saved()).policy as { prefer: unknown[] }).prefer).toEqual([
-      { scope: { kind: 'task', id: 'web research' }, targets: [{ kind: 'provider', id: 'exa' }] },
-      { scope: { kind: 'category', id: 'images' }, targets: [{ kind: 'source', id: 'fal' }] },
+      mine,
+      { scope: { kind: 'category', id: 'images' }, targets: [{ kind: 'provider', id: 'exa' }] },
     ]);
-    expect(data(result).explanation).toContain(
-      'Images jobs use your fal account first, and that plan pays. Everything else is unchanged.',
-    );
+    expect(data(result).changed).toBe(true);
   });
 
   it('replaces the list at its scope when repeated', async () => {
@@ -225,14 +240,10 @@ describe('eververb config prefer', () => {
     });
   });
 
-  it('takes an every-task preference for accounts only', async () => {
+  it('needs a task or a category', async () => {
     const err = await refused(runConfigPrefer({ provider: ['exa'] }, ctx(), online()));
     expect(err.code).toBe('USAGE');
-    const result = await runConfigPrefer({ source: ['fal'] }, ctx(), online());
-    expect(data(result).rule).toEqual({
-      scope: { kind: 'global' },
-      targets: [{ kind: 'source', id: 'fal' }],
-    });
+    expect(fetched).toBe(0);
   });
 
   it('saves nothing and says so when the names cannot be looked up', async () => {
@@ -297,10 +308,6 @@ describe('a name typed nearly right', () => {
     expect(category.fix).toBe(
       'images is a category: use --category images. See every name: eververb config names images',
     );
-    const account = await unchanged(
-      runConfigPrefer({ task: ['web research'], provider: ['tenjin'] }, ctx(), online()),
-    );
-    expect(account.fix).toContain('tenjin is an account: use --source tenjin.');
     // A preference takes no seller, so a seller's name gets no --seller hint.
     const seller = await unchanged(
       runConfigPrefer({ task: ['web research'], provider: ['stableenrich'] }, ctx(), online()),
@@ -341,13 +348,6 @@ describe('eververb config only', () => {
     expect(data(result).explanation).toContain(
       'Other tasks are unaffected. You or your agent can still pick any service by name.',
     );
-  });
-
-  it('has no only for accounts: that is a preference', async () => {
-    const err = await refused(runConfigOnly({ global: true, source: ['fal'] }, ctx(), online()));
-    expect(err.message).toContain('`eververb config prefer --category <X> --source <account>`');
-    expect(err.message).toContain('`eververb config block --source tenjin`');
-    expect(fetched).toBe(0);
   });
 });
 
@@ -409,7 +409,7 @@ describe('eververb config reset', () => {
     await runConfigOnly({ global: true, category: ['images'] }, ctx(), online());
     await runConfigOnly({ task: ['web research'], provider: ['exa'] }, ctx(), online());
     await runConfigPrefer({ task: ['web research'], provider: ['exa'] }, ctx(), online());
-    await runConfigPrefer({ source: ['fal'] }, ctx(), online());
+    await runConfigPrefer({ category: ['images'], provider: ['exa'] }, ctx(), online());
     await runConfigBlock({ task: ['crypto price quote'] }, ctx(), online());
   });
 
@@ -421,15 +421,19 @@ describe('eververb config reset', () => {
     );
     const policy = (await saved()).policy as Record<string, unknown[]>;
     expect(policy.prefer).toEqual([
-      { scope: { kind: 'global' }, targets: [{ kind: 'source', id: 'fal' }] },
+      { scope: { kind: 'category', id: 'images' }, targets: [{ kind: 'provider', id: 'exa' }] },
     ]);
     expect(policy.only).toHaveLength(2);
     expect(policy.block).toHaveLength(1);
     expect(data(result).reset).toBe('eververb config prefer --task "web research" --provider exa');
   });
 
-  it('removes one account from the account-wide preference, and the entry once empty', async () => {
-    await runConfigReset({ source: ['fal'], preference: true }, ctx(), offline);
+  it('removes one provider from a preference, and the entry once empty', async () => {
+    await runConfigReset(
+      { category: ['images'], provider: ['exa'], preference: true },
+      ctx(),
+      offline,
+    );
     const policy = (await saved()).policy as Record<string, unknown[]>;
     expect(policy.prefer).toEqual([
       { scope: { kind: 'task', id: 'web research' }, targets: [{ kind: 'provider', id: 'exa' }] },

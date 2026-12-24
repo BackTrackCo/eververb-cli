@@ -1,26 +1,23 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { CliError } from '../../lib/errors';
+import { CliError } from './errors';
 
 /**
- * THE SIGN-IN REDIRECT, CAUGHT ON THIS MACHINE. `eververb
- * connect` serves it itself: one listener on 127.0.0.1, one `GET /callback`
- * whose `state` is the one this sign-in sent, then it closes. The page it
+ * THE SIGN-IN REDIRECT, CAUGHT ON THIS MACHINE: one listener on 127.0.0.1, one
+ * `GET /callback` whose `state` is the one this sign-in sent, then it closes. The page it
  * answers with is fixed text that echoes nothing the browser sent, and a
  * request with another path, method or state changes nothing.
  *
  * The listener is unref'd, so it never keeps a process alive by itself; the
  * wait's own timer does, until the redirect comes or the time is up.
  *
- * The port is any free one, unless the authorization server checks redirect
- * addresses exactly against EverVerb's published client document: then it is
- * the first free one of {@link REDIRECT_PORTS}, the ports that document lists.
+ * The port is any free one, unless the caller names fixed ones: then it is the
+ * first free one of them, for an authorization server that checks redirect
+ * addresses exactly.
+ *
+ * No command calls it yet. It is kept for the browser sign-in of the shared
+ * account (tenjin-notes#57).
  */
-
-/** The fixed ports EverVerb's client metadata document lists, in order
- *  (`fixtures/oauth-client-metadata.json`, the server's copy). They stay
- *  clear of the ports EverVerb's own tooling uses (3000, 3917, 5433). */
-export const REDIRECT_PORTS: readonly number[] = [28541, 28542, 28543];
 
 const CALLBACK_PATH = '/callback';
 
@@ -118,7 +115,7 @@ export async function openRedirect(opts: RedirectOptions): Promise<Redirect> {
     throw new CliError(
       'REFUSED',
       'Another sign-in is already waiting on this machine, so this one could not start. Nothing was saved.',
-      { fix: 'Finish or cancel the other `eververb connect`, then run this one again.' },
+      { fix: 'Finish or cancel the other sign-in, then try this one again.' },
     );
   }
   const close = () => {
@@ -135,7 +132,7 @@ export async function openRedirect(opts: RedirectOptions): Promise<Redirect> {
           close();
           reject(
             new CliError('REFUSED', 'The sign-in was not finished in time. Nothing was saved.', {
-              fix: 'Run the command again and approve in the browser, or use `--paste` with a key.',
+              fix: 'Run the command again and approve in the browser.',
             }),
           );
         }, opts.timeoutMs);

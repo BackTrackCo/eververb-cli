@@ -22,7 +22,7 @@ a shape the test catalog lacks adds that entry there in the same change.
 
 ## The calls
 
-A CLIENT THAT LISTS `operation` IN `accepts` (routed operations). Its offers are free: a hook line, `{query}` and `{refused}` go to `POST /api/x402-router` as plain requests and are answered with `offer` (the task, its operations lead first with each one's input fields, a `hint` and any `bound` input), `native`, `needs_input`, or an account or free docs `execute`. `{operation}` reads an operation for free: its input schema and `price` (`expectedAtomic`, `maxAtomic`, `feeAtomic`), and no service. A run is `{operation, run, caps: {fee, service}, offer?, host?, choice?}` on the paid route and carries no input text. It is answered with `run` (the service's `spec`, `expiresAt` and `routingFeeAtomic`) or `no_run` with a `code`, at $0. The router serves one service and has no fallback. A run id sent again after its payment settled is served again at $0. A router that predates this answers an offer request on the free route with `native` and `fee_required`, and the client then sends it to the paid route without `operation`, as below.
+A CLIENT THAT LISTS `operation` IN `accepts` (routed operations). Its offers are free: a hook line and `{query}` go to `POST /api/x402-router` as plain requests and are answered with `offer` (the task, its operations lead first with each one's input fields, a `hint` and any `bound` input), `native`, `needs_input`, or a free docs `execute`. `{operation}` reads an operation for free: its input schema and `price` (`expectedAtomic`, `maxAtomic`, `feeAtomic`), and no service. A run is `{operation, run, caps: {fee, service}, offer?, host?, choice?}` on the paid route and carries no input text. It is answered with `run` (the service's `spec`, `expiresAt` and `routingFeeAtomic`) or `no_run` with a `code`, at $0. The router serves one service and has no fallback. A run id sent again after its payment settled is served again at $0. A router that predates this answers an offer request on the free route with `native` and `fee_required`, and the client then sends it to the paid route without `operation`, as below.
 
 A lookup is calls to the paid `POST /api/x402-router/route`. The free `POST /api/x402-router` serves only the outcome report, `browse`, the `{tool}` spec read by browse id, selected `{tool, query}` free lookups, and `{id, input}` (answered `needs_input`). Every form requires `accepts` to list `spec`:
 each capability needs a client that runs its spec, so a client without it is
@@ -173,7 +173,7 @@ The client reads every answer as a tolerant reader (RFC 9413, and only that):
   `requires_unmet` and the missing tokens in `missing`. A spec it cannot run
   that the line does not name is only dropped. This
   client has `catalog`, `spec`, `label`, `fields`, `jobs`, `headers`, `note`,
-  `tolerant`, `bazaar`, `settings` and `mcp`. Send `requires` for a field whose absence changes what the
+  `tolerant`, `bazaar` and `settings`. Send `requires` for a field whose absence changes what the
   call is (a header it must send, a new kind of payment or streaming); a
   field a client may ignore needs none.
 
@@ -191,11 +191,10 @@ dimension, targets}`), `prefer` (`{scope, targets}`) and `preferSpeed:
 true`, each omitted when empty or off. A scope is `{kind: "global"}`, a
   task or a category. This client writes `only` rules for the global scope or
   one task, capability (category and task) rules globally, and preferences
-  that list one kind; a global preference lists sources only.
+  that list one kind, for a task or a category.
 - `replacement`: `{mode: "when-routed", providers?}`, omitted when off;
   absent `providers` means every eligible provider.
-- `sources`: the sources usable on this machine, exactly `["tenjin"]` until
-  accounts land.
+- `sources`: always exactly `["tenjin"]`, EverVerb's own tools.
 - `hash`: the client's alone, `"sha256:" + hex(sha256(canonical JSON of
 {version, policy, replacement, sources}))`, keys sorted at every depth, no
   whitespace, arrays in order. The server never recomputes it.
@@ -226,41 +225,6 @@ label: `categories` (with their `tasks`), `tasks` (with their `category`, and
 `providers`, `sellers`, `services` (with `task`, `providers` and `seller`) and
 `sources`. No gate, no model and no payment. `eververb config` resolves typed
 names against it and names saved rules by it.
-
-## Your own accounts
-
-`mcp` (plan 37) rides in `accepts` beside `settings`, on every form that sends
-them and on the identities read. A call on a connected account is offered only
-for an account the settings' `sources` names: `tenjin` and every account
-connected on this machine that the identities read listed as connectable (an
-address connected by its URL alone is never named). The hash covers them, so
-connecting or disconnecting refuses every offer decided before it.
-
-- **An account spec** carries a top-level `source` (the account's id, never
-  `tenjin`), `mcp` (the tool, its `args` template, how its `result` is read, and
-  `next` with an optional `when` and `poll`) in place of a paid spec's price and
-  request, and `requires: ["mcp"]`. No URL, credential or price
-  rides with it: the client calls the server it connected for `source`. A value
-  that is exactly `{field}` is that input field's value; exactly
-  `{result.<path>}`, in a follow-up only, the first call's result at that path;
-  anything else is sent as written. The call that bills is sent once; only
-  `poll` repeats. Each call is bounded at 8192 bytes.
-- **An `execute` led by one** has no `endpoint`, `providerPriceAtomic` `"0"`,
-  the lead alone in `specs`, and never `augment`. Where this machine's
-  connect-time check found the account lacks a tool the call makes, the hook
-  offers nothing.
-- **The re-ask** follows an account's refusal, or a job of its that failed:
-  the client's usual envelope with `refused`, the refused offer's id, and no
-  query, on the paid route. The router routes that offer's own turn again on
-  Tenjin's own tools alone (`settings.sources` is only `tenjin` for this one
-  answer, so no connected account answers it), under the rest of the settings
-  sent, and answers as it answers a query: `wire-refused-offer.json` while the offer's
-  row is live (Tenjin's Firecrawl page read under a fresh id, with the hash the
-  client sent), `wire-refused-native.json` after it is gone.
-- **The identities read** gives an `mcp` client `connectable` on each account's
-  `sources` row (`mcpUrl`, `signIn`, `keyScheme` for a key sign-in, and
-  `expectTools`, every tool its maps call), and lists the account's services
-  (`<account>.<key>`, sold by the account) with their tasks and providers.
 
 ## The harness
 
@@ -546,20 +510,6 @@ payment and reports each outcome under that option's id. Without `catalog` or
 | `wire-warm.json`                                                                                                | the `warm` answer: no decision                                                                                                          |
 | `wire-tool-request-by-id-tolerant.json`                                                                         | a browse row's id from a `tolerant` client (and `jobs`, `label`, `fields`)                                                              |
 | `wire-lookup-spec-tolerant.json`                                                                                | tool answer for it: `honored`, and the row's spec with its `job` and `requires: ["jobs"]`                                               |
-| `wire-hook-request-account.json`                                                                                | the prompt hook from a machine with Apify, fal and Firecrawl connected: `mcp`, their `sources`                                          |
-| `wire-hook-execute-account.json`                                                                                | hook answer: an Apify map leads alone, no endpoint                                                                                      |
-| `wire-hook-request-account-fetch.json`                                                                          | the native hook before a WebFetch, Firecrawl connected and automatic use on                                                             |
-| `wire-hook-execute-account-bound.json`                                                                          | hook answer for it: the Firecrawl map with `bound`                                                                                      |
-| `wire-tool-request-account.json`                                                                                | a query from a machine whose images preference names fal                                                                                |
-| `wire-lookup-spec-account.json`                                                                                 | tool answer for it: the fal map's spec                                                                                                  |
-| `wire-tool-request-account-by-id.json`                                                                          | the fal map, named by its id as `tool`                                                                                                  |
-| `wire-lookup-spec-account-by-id.json`                                                                           | tool answer for it: the fal map's spec under a fresh offer id                                                                           |
-| `wire-tool-request-only-accounts.json`                                                                          | a query with EverVerb's own tools turned off and only the fal map left                                                                  |
-| `wire-refused-request.json`                                                                                     | the re-ask after Firecrawl refused the bound offer: `refused`, no query                                                                 |
-| `wire-refused-offer.json`                                                                                       | its answer while the offer's row is live: EverVerb's Firecrawl page read, a fresh id                                                    |
-| `wire-refused-native.json`                                                                                      | its answer once the row is gone: the ordinary native, naming no rule                                                                    |
-| `wire-identities-mcp.json`                                                                                      | the identities read for an `mcp` client: each account's `connectable` and its services                                                  |
-| `oauth-client-metadata.json`                                                                                    | EverVerb's client document a sign-in names, served at `tenjin.sh/oauth/client-metadata.json`                                            |
 
 Two rules the fixtures exist to hold:
 
@@ -611,9 +561,6 @@ Take these from here; do not re-derive them.
 | `settings`                      | at most 64 block targets, 32 only entries, 64 prefer entries, 16 targets per entry, 16 sources; a target id 1 to 120 characters; past a bound the server ignores the whole field and does not list it in `honored` |
 | `settingsHash`                  | `^sha256:[0-9a-f]{64}$`, the request's own, verbatim                                                                                                                                                               |
 | `bound.input`                   | a JSON object, at most 16384 bytes serialized                                                                                                                                                                      |
-| `source` (an account spec)      | `^[a-z0-9][a-z0-9-]{0,47}$`, never `tenjin`                                                                                                                                                                        |
-| `mcp`                           | at most 8192 bytes serialized; a tool name `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`; `poll.everyS` 1 to 30, `poll.maxWaitS` 1 to 600; a state path up to 4 dotted names, 1 to 8 values                                |
-| `connectable`                   | `mcpUrl` https with no credentials, query, fragment or trailing slash; `signIn` 1 to 2 of `oauth`, `key`; `keyScheme` `Bearer` or `Key`, only with `key`; `expectTools` 1 to 64, each once                         |
 | `id`                            | a uuid the server minted; a client never invents one                                                                                                                                                               |
 | id lifetime                     | 15 minutes from the hook call that created it                                                                                                                                                                      |
 

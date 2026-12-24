@@ -245,21 +245,11 @@ function listingLines(
   const dim = (text: string) => paint(ctx.io, 'dim', text);
   const yellow = (text: string) => paint(ctx.io, 'yellow', text);
   const under = '      ';
-  const rules = readback.rules.map((rule) => ({
-    ...summarizeRule(rule, identities, router.accounts.saved),
+  const rows = readback.rules.map((rule) => ({
+    ...summarizeRule(rule, identities),
     inactive: rule.inactive,
     undo: rule.reset,
   }));
-  const fallbacks = (readback.accounts ?? [])
-    .filter(({ onRefusal }) => onRefusal === 'tenjin')
-    .map(({ label, reset }) => ({
-      mark: '↻',
-      name: label,
-      does: "EverVerb's tool steps in when it refuses",
-      inactive: undefined,
-      undo: reset,
-    }));
-  const rows = [...rules, ...fallbacks];
   const AUTOMATIC = 'Automatic picks';
   const width = Math.max(16, AUTOMATIC.length, ...rows.map(({ name }) => name.length)) + 2;
   const lines: string[] = [];

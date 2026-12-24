@@ -1,11 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CliError } from '../lib/errors';
-import { sourceVaultPath } from '../lib/paths';
 import { testCtx } from '../context-test-utils';
 import { runConfigNames, type NameGroup } from './config-names';
 
@@ -67,7 +66,8 @@ describe('eververb config names', () => {
       label: 'General image',
       category: 'images',
     });
-    expect(ids(groups).source).toEqual(['tenjin', 'fal']);
+    // The router may still list accounts: only EverVerb's own tools are a source here.
+    expect(ids(groups).source).toEqual(['tenjin']);
     // At a terminal a task sits under its category's heading, its id beside it.
     const lines = result.humanLines ?? [];
     const heading = lines.indexOf('  Images');
@@ -85,41 +85,16 @@ describe('eververb config names', () => {
     expect(none.humanLines?.[0]).toBe('No name matches "zzzq".');
   });
 
-  it('keeps one kind, an account being the --source kind, and marks one connected here', async () => {
-    await writeFile(
-      join(dir, 'config.json'),
-      JSON.stringify({
-        router: {
-          sources: [
-            {
-              id: 'fal',
-              label: 'fal',
-              mcpUrl: 'https://mcp.fal.ai/mcp-relay',
-              signIn: 'key',
-              mapped: true,
-            },
-          ],
-        },
-      }),
-    );
-    await mkdir(join(dir, 'sources'), { recursive: true });
-    await writeFile(sourceVaultPath('fal', dir), '{}');
-    const result = await runConfigNames({ kind: 'accounts' }, ctx(), online);
-    expect(result.data).toMatchObject({ kind: 'source', live: true, total: 2 });
+  it('keeps one kind', async () => {
+    const result = await runConfigNames({ kind: 'sources' }, ctx(), online);
+    expect(result.data).toMatchObject({ kind: 'source', live: true, total: 1 });
     expect(groupsOf(result)).toEqual([
-      {
-        kind: 'source',
-        flag: '--source',
-        names: [
-          { id: 'tenjin', label: "Tenjin's tools" },
-          { id: 'fal', label: 'fal', connected: true },
-        ],
-      },
+      { kind: 'source', flag: '--source', names: [{ id: 'tenjin', label: "EverVerb's tools" }] },
     ]);
-    const err = await runConfigNames({ kind: 'acount' }, ctx(), online).catch((e: unknown) => e);
+    const err = await runConfigNames({ kind: 'sorce' }, ctx(), online).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(CliError);
     expect((err as CliError).code).toBe('USAGE');
-    expect((err as CliError).fix).toBe('eververb config names --kind account');
+    expect((err as CliError).fix).toBe('eververb config names --kind source');
   });
 
   it('answers from the names saved last time when the router does not answer, and says so', async () => {

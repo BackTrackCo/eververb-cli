@@ -20,7 +20,7 @@ import {
 } from './decision';
 import { runApproveTool, runRequestTool, type RequestToolDeps } from './tool';
 import { runRequestCommand } from './operation-command';
-import { checkOperationAnswer, requestRefusedOffer } from './operation-request';
+import { checkOperationAnswer } from './operation-request';
 import { storeSpecs } from './specs';
 import { readRun, storeOperationRead } from './operation-store';
 import { CliError } from '../lib/errors';
@@ -1367,37 +1367,6 @@ describe('offer picks and open-Bazaar rows', () => {
     const ran = await runApproveTool({ quote: quote.id, total: quote.total, what: quote.what }, d);
     expect(ran.envelope).toMatchObject({ status: 'fulfilled' });
     expect(stub.runBodies()[0]).toMatchObject({ choice: 'b', offer: offered.envelope.id });
-  });
-});
-
-describe('the re-ask after an account refuses', () => {
-  it('asks the free route first and falls back to the paid route for a router that predates operations', async () => {
-    const urls: string[] = [];
-    const fetchImpl = (async (input: Parameters<typeof fetch>[0]) => {
-      urls.push(String(input));
-      const reason = String(input).endsWith(ROUTER_PATH) ? 'fee_required' : 'native_sufficient';
-      return new Response(
-        JSON.stringify({
-          schemaVersion: 1,
-          routerVersion: 'v',
-          decision: {
-            action: 'native',
-            reason: 'no',
-            diagnostics: { reasonCode: reason, stage: 'capability', missing: [], nextAction: 'x' },
-          },
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      );
-    }) as typeof fetch;
-    const answer = await requestRefusedOffer(
-      OFFER_ID,
-      { ctx: ctx(), baseUrl: ROUTER, fetchImpl },
-      Date.now(),
-    );
-    expect(urls).toEqual([`${ROUTER}${ROUTER_PATH}`, `${ROUTER}${ROUTE_PAID_PATH}`]);
-    expect(answer.status).toBe('decided');
-    await requestRefusedOffer(OFFER_ID, { ctx: ctx(), baseUrl: ROUTER, fetchImpl }, Date.now());
-    expect(urls.slice(2)).toEqual([`${ROUTER}${ROUTE_PAID_PATH}`]);
   });
 });
 

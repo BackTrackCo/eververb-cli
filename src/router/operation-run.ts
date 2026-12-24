@@ -20,7 +20,7 @@ import { maskDeep } from './paid';
 import { approveStep, planStop, quoteView, type PlanWords } from './plan';
 import type { LookupFooter } from './progress';
 import { inputLines } from './spec-call';
-import { claimSpecPayment, readKeptSpec, type KeptSpec } from './specs';
+import { claimSpecPayment, readSpec, type KeptSpec } from './specs';
 import type { WireSettings } from './settings-wire';
 import { requestRunOnce, requestOperationRead } from './operation-request';
 import {
@@ -113,7 +113,7 @@ export const LEGACY_ROUTER = 'legacy_router';
 
 /** The arguments of a call that is not an operation call, so {@link runOperationForm}
  *  hands it back to the ordinary tool. */
-const OTHER_FORMS = ['query', 'tool', 'browse', 'job', 'source'] as const;
+const OTHER_FORMS = ['query', 'tool', 'browse', 'job'] as const;
 
 /**
  * THE OPERATION FORMS OF `request`, or undefined when the call is none of them: a
@@ -135,7 +135,7 @@ export async function runOperationForm(
     // AN ID THAT NAMES AN OFFER OF TASKS runs its lead operation, the option a
     // choice names, or every option for `all`.
     if (offered === undefined || args.query !== undefined || keptOffer === null) return undefined;
-    if ((await readKeptSpec(dataDir, offered)) !== null) return undefined;
+    if ((await readSpec(dataDir, offered)) !== null) return undefined;
     if (args.choice === 'all') {
       if (options === undefined) return undefined;
       operation = options[0]!.operation;

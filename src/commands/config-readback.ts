@@ -18,15 +18,14 @@ import {
   type Identities,
 } from '../router/identities';
 import type { ReplacementSetting, RouterSettings } from '../router/settings';
-import type { SavedAccount } from '../router/accounts/saved';
 import { pidAlive, readObservations, type RouterObservation } from '../router/router-observation';
 
 /**
  * WHAT A SAVED SETTING MEANS, IN THE USER'S WORDS (plan 36). Every `eververb
  * config` operation answers with this readback, and bare `eververb config`
  * lists it, so an agent reports what was actually written rather than what it
- * asked for. Ordinary text names services, providers, tasks and accounts by
- * their labels and says "balance", "your accounts", "your settings" and
+ * asked for. Ordinary text names services, providers and tasks by
+ * their labels and says "balance", "your settings" and
  * "limits"; typed ids stay in the JSON beside it.
  *
  * Display only. What a rule covers is named from the router's identities
@@ -179,20 +178,13 @@ function coversLine(services: readonly { label: string }[]): string {
 
 /** The warning `block --source tenjin` reads back with: what stops, and what is left. */
 export const TENJIN_TOOLS_OFF =
-  "EverVerb won't offer its own tools on its own any more, free ones like the docs lookup included. It still picks among your connected accounts, and anything they can't do goes back to your agent's own tools. You or your agent can still pick one of EverVerb's tools by name.";
+  "EverVerb won't offer its own tools on its own any more, free ones like the docs lookup included. Your agent uses its own tools instead. You or your agent can still pick one of EverVerb's tools by name.";
 
 /** Said with every block: it stops EverVerb's own picks, never a call by name. */
 const BY_NAME = 'You or your agent can still pick it by name.';
 
-/**
- * A BLOCK IN THE USER'S WORDS. `accounts` names the accounts connected here,
- * which turning off EverVerb's own tools leaves to pick among.
- */
-export function describeBlock(
-  target: Target,
-  identities: Identities | undefined,
-  accounts: readonly string[] = [],
-): RuleReadback {
+/** A BLOCK IN THE USER'S WORDS. */
+export function describeBlock(target: Target, identities: Identities | undefined): RuleReadback {
   const label = labelOf(target, identities);
   const services = servicesNaming(target, identities);
   let text: string;
@@ -215,12 +207,7 @@ export function describeBlock(
       text = `EverVerb won't offer ${label} on its own. ${BY_NAME}`;
       break;
     case 'source':
-      text =
-        target.id === BUILT_IN_SOURCE
-          ? accounts.length > 0
-            ? `${TENJIN_TOOLS_OFF} Your connected ${accounts.length === 1 ? 'account is' : 'accounts are'} ${list.format(accounts)}.`
-            : `${TENJIN_TOOLS_OFF} You have no connected accounts yet, so for now EverVerb offers nothing on its own.`
-          : `EverVerb won't offer your ${label} account on its own. ${BY_NAME}`;
+      text = TENJIN_TOOLS_OFF;
       break;
   }
   const gone = goneNote([target], identities);
@@ -290,19 +277,11 @@ export function describePrefer(
   identities: Identities | undefined,
 ): RuleReadback {
   const labels = rule.targets.map((target) => labelOf(target, identities));
-  const accounts = rule.targets.every((target) => target.kind === 'source');
   const ordered = labels.length === 1 ? labels[0]! : `${list.format(labels)}, in that order,`;
-  let text: string;
-  if (rule.scope.kind === 'global') {
-    text = `Across every task, EverVerb tries your ${ordered} ${labels.length === 1 ? 'account' : 'accounts'} first where it can. A task's or category's own preference comes first.`;
-  } else if (accounts && rule.scope.kind === 'category') {
-    const where = labelOf({ kind: 'category', id: rule.scope.id }, identities);
-    text = `${where} jobs use your ${ordered} ${labels.length === 1 ? 'account' : 'accounts'} first, and ${labels.length === 1 ? 'that plan pays' : 'those plans pay'}. Everything else is unchanged. If ${either.format(labels)} can't do a particular job, EverVerb can still use another tool for it.`;
-  } else {
-    const where = labelOf({ kind: rule.scope.kind, id: rule.scope.id }, identities);
-    const jobs = rule.scope.kind === 'category' ? `${where} jobs` : where;
-    text = `Prefer ${ordered} when EverVerb handles ${jobs}. Other allowed services remain available if ${labels.length === 1 ? labels[0] : 'none of them'} can't meet the request.`;
-  }
+  // A preference is always for one task or category (`policyProblems`).
+  const where = rule.scope.kind === 'global' ? 'every job' : labelOf(rule.scope, identities);
+  const jobs = rule.scope.kind === 'category' ? `${where} jobs` : where;
+  const text = `Prefer ${ordered} when EverVerb handles ${jobs}. Other allowed services remain available if ${labels.length === 1 ? labels[0] : 'none of them'} can't meet the request.`;
   const blocked = rule.targets.filter(
     (target) => blockedBy(target, policy, identities) !== undefined,
   );
@@ -362,10 +341,9 @@ export function describeSpeed(identities: Identities | undefined): RuleReadback 
 export function describeRules(
   policy: SavedPolicy,
   identities: Identities | undefined,
-  accounts: readonly string[] = [],
 ): RuleReadback[] {
   return [
-    ...(policy.block ?? []).map((target) => describeBlock(target, identities, accounts)),
+    ...(policy.block ?? []).map((target) => describeBlock(target, identities)),
     ...(policy.only ?? []).map((rule) => describeOnly(rule, policy, identities)),
     ...(policy.prefer ?? []).map((rule) => describePrefer(rule, policy, identities)),
     ...(policy.preferSpeed === true ? [describeSpeed(identities)] : []),
@@ -374,19 +352,6 @@ export function describeRules(
 
 /** A label as it reads mid-phrase: "web research", "images". */
 const midPhrase = (label: string): string => label.charAt(0).toLowerCase() + label.slice(1);
-
-/** A saved target by its label, or by its account's saved label when the
- *  identities read does not name it (offline). */
-export function nameOf(
-  target: Target,
-  identities: Identities | undefined,
-  accounts: readonly Pick<SavedAccount, 'id' | 'label'>[] = [],
-): string {
-  const label = labelOf(target, identities);
-  return target.kind === 'source' && label === target.id
-    ? (accounts.find(({ id }) => id === target.id)?.label ?? label)
-    : label;
-}
 
 /**
  * A SAVED RULE IN A FEW WORDS, for the `eververb config` listing and the one
@@ -404,12 +369,8 @@ export interface RuleSummary {
   short: string;
 }
 
-export function summarizeRule(
-  rule: RuleReadback,
-  identities: Identities | undefined,
-  accounts: readonly Pick<SavedAccount, 'id' | 'label'>[] = [],
-): RuleSummary {
-  const name = (target: Target) => nameOf(target, identities, accounts);
+export function summarizeRule(rule: RuleReadback, identities: Identities | undefined): RuleSummary {
+  const name = (target: Target) => labelOf(target, identities);
   const where = (scope: Scope) =>
     scope.kind === 'global' ? undefined : midPhrase(labelOf(scope, identities));
   switch (rule.kind) {
@@ -608,74 +569,6 @@ export interface SettingsReadback {
   limits: LimitsReadback;
   /** Removes every saved routing rule, readable or not. */
   reset: string;
-  /** The saved accounts (plan 37), when there are any: their names, whether
-   *  this machine holds their sign-in, and what happens when one refuses. */
-  accounts?: AccountReadback[];
-}
-
-export interface AccountReadback {
-  id: string;
-  label: string;
-  connected: boolean;
-  /** In the account-wide preference: set to come first for its jobs. */
-  preferred: boolean;
-  /** `eververb`: EverVerb's own tool runs in its place; `ask`: the call stops
-   *  and offers it. */
-  onRefusal: 'tenjin' | 'ask';
-  text: string;
-  /** Turns the fallback off again, when it is on. */
-  reset?: string;
-  /** Signs out and forgets the account here. */
-  disconnect: string;
-}
-
-/** A connected account in the user's words: whether it comes first, that
- *  its own plan pays outside the limits, and what it does when it refuses. */
-export function describeAccount(
-  account: SavedAccount,
-  connected: boolean,
-  preferred = false,
-): AccountReadback {
-  const { label, id } = account;
-  const here = connected ? '' : ` It isn't signed in on this machine: \`eververb connect ${id}\`.`;
-  const who = `Your ${label} account${preferred ? ', set to come first for its jobs' : ''}: its own plan pays, outside your limits on the EverVerb balance.`;
-  const common = { id, label, connected, preferred, disconnect: `eververb disconnect ${id}` };
-  return account.onRefusal === 'tenjin'
-    ? {
-        ...common,
-        onRefusal: 'tenjin',
-        text: `${who} When your ${label} account refuses a call, EverVerb's own tool for that job runs in its place, from your EverVerb balance within your limits.${here}`,
-        reset: `eververb config fallback off --source ${id}`,
-      }
-    : {
-        ...common,
-        onRefusal: 'ask',
-        text: `${who} When your ${label} account refuses a call, EverVerb stops and offers its own tool.${here}`,
-      };
-}
-
-/** Every saved account as readback names it. */
-export function describeAccounts(
-  router: Pick<RouterSettings, 'policy' | 'accounts'>,
-): AccountReadback[] {
-  const { policy, accounts } = router;
-  const first = new Set(
-    policy.status === 'ok'
-      ? (policy.saved.prefer ?? [])
-          .filter(({ scope }) => scope.kind === 'global')
-          .flatMap(({ targets }) => targets.filter(({ kind }) => kind === 'source'))
-          .map(({ id }) => id)
-      : [],
-  );
-  return accounts.saved.map((account) =>
-    describeAccount(account, accounts.connected.includes(account.id), first.has(account.id)),
-  );
-}
-
-/** The names of the accounts connected here, for the readback that names them. */
-export function connectedLabels(router: Pick<RouterSettings, 'accounts'>): string[] {
-  const { saved, connected } = router.accounts;
-  return saved.filter(({ id }) => connected.includes(id)).map(({ label }) => label);
 }
 
 /** Said wherever rules this build cannot read show. */
@@ -683,15 +576,13 @@ export const POLICY_INVALID_TEXT =
   "Your EverVerb settings can't be read, so EverVerb won't route or run anything until they're fixed.";
 
 export function settingsReadback(
-  router: Pick<RouterSettings, 'enabled' | 'policy' | 'nativeReplacement' | 'wire' | 'accounts'>,
+  router: Pick<RouterSettings, 'enabled' | 'policy' | 'nativeReplacement' | 'wire'>,
   identities: Identities | undefined,
   limits: LimitsReadback,
   support: ReplacementSupport,
 ): { data: SettingsReadback; lines: string[] } {
   const { policy, enabled } = router;
-  const rules =
-    policy.status === 'ok' ? describeRules(policy.saved, identities, connectedLabels(router)) : [];
-  const accounts = describeAccounts(router);
+  const rules = policy.status === 'ok' ? describeRules(policy.saved, identities) : [];
   const replacement = describeReplacement(router.nativeReplacement, identities, support);
   const data: SettingsReadback = {
     saved: SAVED_HERE,
@@ -706,7 +597,6 @@ export function settingsReadback(
     replacement,
     limits,
     reset: 'eververb config reset --all',
-    ...(accounts.length > 0 ? { accounts } : {}),
   };
   const lines = ['Your settings (saved on this machine, not synced):'];
   if (!enabled.value) {
@@ -727,12 +617,6 @@ export function settingsReadback(
     const inactive = rule.inactive !== undefined ? ` (${rule.inactive})` : '';
     lines.push(`  - ${rule.text}${inactive} Undo: \`${rule.reset}\``);
   }
-  // EVERY CONNECTED ACCOUNT, with who pays and how to remove it: connecting
-  // is a setting like any other, and "What have I changed?" names it.
-  for (const account of accounts)
-    lines.push(
-      `  - ${account.text}${account.reset !== undefined ? ` Undo: \`${account.reset}\`;` : ''} Disconnect: \`${account.disconnect}\``,
-    );
   lines.push(`  ${replacement.text}`, `  ${limits.text}`);
   lines.push('  Change them with `eververb config --help`.');
   return { data, lines };

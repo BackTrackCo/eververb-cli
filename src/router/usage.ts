@@ -4,17 +4,15 @@ import { toMoney } from '../lib/money';
 import { paint, sanitizeForTerminal } from '../lib/output';
 import { paidLedgerPath } from '../lib/paths';
 import type { CommandContext, CommandResult } from '../context';
-import { savedAccounts } from './accounts/saved';
 import { BUILT_IN_SOURCE } from './settings-wire';
 import { readPaidRecords, type PaidRecord } from './paid';
 
 /**
  * `eververb usage [--since 7d]`: WHAT THIS MACHINE'S LOOKUPS COST, BY DAY AND BY
- * WHO RAN THEM. EverVerb's own tools, paid from the EverVerb balance, and each of
- * the user's connected accounts, billed to that account's own plan, which
- * EverVerb neither sees nor limits. A call on an account whose charge is unknown
- * (still running, failed after the account's job started, or answered with
- * the account's own error) has its own row that says it may have charged, and
+ * WHO RAN THEM. EverVerb's own tools, paid from the EverVerb balance, and
+ * the calls an older version ran on an account the user had connected, billed
+ * to that account's own plan. No version writes those rows now, but the ledger
+ * keeps them. One whose charge is unknown has its own row that says it may have charged, and
  * is never counted with the calls that billed. It reads the local ledger and
  * nothing else.
  *
@@ -86,7 +84,6 @@ export async function runRouterUsage(
 ): Promise<CommandResult> {
   const now = (deps.now ?? Date.now)();
   const { from, title } = sinceWindow(opts.since, now);
-  const names = new Map((await savedAccounts(ctx.dataDir)).map(({ id, label }) => [id, label]));
   // A PAYMENT THE CHAIN SAYS WAS NEVER USED (`not_charged`, from reconcile)
   // never left the balance: it is no spending, and no call that cost anything.
   const records = (await readPaidRecords(ctx.dataDir)).filter((record) => {
@@ -109,8 +106,8 @@ export async function runRouterUsage(
     const group = groups.get(key) ?? {
       day,
       source,
-      label: account ? `your ${names.get(source) ?? record.provider} account` : "EverVerb's tools",
-      name: account ? (names.get(source) ?? record.provider) : "EverVerb's tools",
+      label: account ? `your ${record.provider} account` : "EverVerb's tools",
+      name: account ? record.provider : "EverVerb's tools",
       calls: 0,
       spentAtomic: account ? null : 0n,
       mayHaveCharged,

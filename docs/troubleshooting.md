@@ -60,3 +60,7 @@ Then open a new terminal. Inside Claude Code, the plugin's own `eververb` is at 
 ## Removing EverVerb
 
 Run `eververb uninstall --all` to remove the plugin, runtime and launcher; your wallet stays. If you installed with npm, run `npm uninstall -g eververb` afterward. If you already removed the npm copy, `~/.local/bin/eververb uninstall --all` still works.
+
+## Sign-ins saved by an older version
+
+`eververb connect` and `eververb disconnect` are gone, and nothing runs on a connected account any more. If you updated without disconnecting first, the encrypted sign-in stays in `~/.tenjin/sources/`, unused. To end it, revoke EverVerb's access or delete the key on the provider's own site, then delete that folder. Add your provider's MCP server in your assistant. Its calls use your provider plan.

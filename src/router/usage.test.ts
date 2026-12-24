@@ -8,7 +8,7 @@ import { runRouterUsage } from './usage';
 
 /**
  * `eververb usage`: the local ledger, totalled by day and by who ran each call,
- * EverVerb's tools from the balance and each account on its own plan, as a
+ * EverVerb's tools from the balance, and calls an older version ran on an account, as a
  * table whose header names the window.
  */
 
@@ -40,17 +40,7 @@ function row(ts: string, over: Record<string, unknown>) {
 }
 
 describe('usage', () => {
-  it('totals each day by EverVerb’s tools and by account, and leaves out what is older', async () => {
-    await writeFile(
-      join(dir, 'config.json'),
-      JSON.stringify({
-        router: {
-          sources: [
-            { id: 'apify', label: 'Apify', mcpUrl: 'https://mcp.apify.com', signIn: 'oauth' },
-          ],
-        },
-      }),
-    );
+  it('totals each day by EverVerb’s tools and by an older version’s account calls, and leaves out what is older', async () => {
     await mkdir(join(dir, 'paid'), { recursive: true });
     await writeFile(
       join(dir, 'paid', 'ledger.jsonl'),
@@ -102,16 +92,6 @@ describe('usage', () => {
     // Review: a job still running, failed after it started, or answered with
     // the account's own error read "billed to that account" and was counted
     // with the calls that billed.
-    await writeFile(
-      join(dir, 'config.json'),
-      JSON.stringify({
-        router: {
-          sources: [
-            { id: 'apify', label: 'Apify', mcpUrl: 'https://mcp.apify.com', signIn: 'oauth' },
-          ],
-        },
-      }),
-    );
     await mkdir(join(dir, 'paid'), { recursive: true });
     const apify = { source: 'apify', provider: 'Apify', amountAtomic: '0', settlement: 'account' };
     await writeFile(
