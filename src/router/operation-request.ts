@@ -166,6 +166,7 @@ export async function requestRun(
     host?: string;
     choice?: string;
     count?: number;
+    items?: number;
   },
   deps: DecisionDeps,
 ): Promise<DecisionOutcome<RunResponse>> {
