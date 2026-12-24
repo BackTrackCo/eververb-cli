@@ -23,6 +23,8 @@ import type { RoutingPayerDeps } from './routing-payer';
  * channel, as the real server does. It answers the `warm` form the way a
  * router with the form does (its answer, settled at $0, with any deposit on
  * it), or, as a router from before the form, with a 400 and nothing settled.
+ * With `exact` it quotes each run one `exact` payment from the wallet, takes
+ * each authorization nonce once, and serves a settled run id again at $0.
  * No money moves and no network is touched.
  */
 
@@ -126,6 +128,19 @@ export class FakeRouter {
   readonly legacyRequirement: PaymentRequirements | null;
   /** The amount each paid request's voucher was signed for, in order. */
   readonly paidAmounts: bigint[] = [];
+  /** `exact`: the nonce of each signed request that arrived, in order. */
+  readonly nonces: string[] = [];
+  /** `exact`: the nonces the chain has used. */
+  readonly used = new Set<string>();
+  /** `exact`: run ids served at $0, and those whose settlement is open. */
+  readonly settledRuns = new Set<string>();
+  readonly openRuns = new Set<string>();
+  /** `exact`: the next signed request is lost before it arrives. */
+  dropBeforeArrive = false;
+  /** `exact`: the settlement is reported as failed, and the run stays open. */
+  refuseSettle = false;
+  /** `exact`: each signed request is answered with this status, nothing settled. */
+  paidStatus: number | null = null;
 
   /** What each settled call is charged: the matched quote unless `charge`
    *  says less, as batch settlement lets the server charge below its quote. */
@@ -145,16 +160,18 @@ export class FakeRouter {
       warm?: boolean;
       /** A background quote independent of the routing answer, as on the live router. */
       warmAmount?: string;
+      /** A run's fee is one `exact` payment from the wallet. */
+      exact?: true;
     } = {},
   ) {
     this.charge = opts.charge === undefined ? null : BigInt(opts.charge);
     this.requirement = {
-      scheme: 'batch-settlement',
+      scheme: opts.exact ? 'exact' : 'batch-settlement',
       network: NETWORK,
       asset: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
       amount: opts.amount ?? FEE,
       payTo: privateKeyToAccount(generatePrivateKey()).address,
-      maxTimeoutSeconds: 15,
+      maxTimeoutSeconds: opts.exact ? 300 : 15,
       extra: {
         // The hint the production server announces explicitly, whatever it quotes.
         ...(opts.minDeposit === null
@@ -166,6 +183,7 @@ export class FakeRouter {
         version: '2',
       },
     };
+    if (opts.exact) this.requirement.extra = { name: 'USDC', version: '2' };
     this.legacyRequirement = opts.legacy === true ? { ...this.requirement, amount: FEE } : null;
   }
 
@@ -213,6 +231,7 @@ export class FakeRouter {
       if (refusesWarm) return json({ error: { code: 'bad_request', message: 'warm' } }, 400);
       return json(warm ? WARM : this.body, 200);
     }
+    if (this.opts.exact) return this.exact(request, url.toString(), signature);
     if (signature === null) return this.required(url.toString(), requirement);
     const decoded = decodePaymentSignatureHeader(signature);
     // The offer the voucher was signed for; the server charges at most it.
@@ -280,6 +299,66 @@ export class FakeRouter {
       }),
     });
   };
+
+  private async exact(request: Request, url: string, signature: string | null): Promise<Response> {
+    const run = String(((await request.clone().json()) as { run?: unknown }).run);
+    if (signature === null) {
+      if (this.settledRuns.has(run)) return json(this.body, 200);
+      if (this.openRuns.has(run)) return notReady();
+      return this.required(url);
+    }
+    if (this.dropBeforeArrive) {
+      this.dropBeforeArrive = false;
+      throw new TypeError('fetch failed');
+    }
+    const decoded = decodePaymentSignatureHeader(signature);
+    const { authorization } = decoded.payload as {
+      authorization: { nonce: string; value: string; from: string };
+    };
+    this.nonces.push(authorization.nonce);
+    if (this.hold !== null) {
+      const held = this.hold;
+      this.onDelayArmed?.();
+      await held;
+    }
+    if (this.paidStatus !== null) return json({}, this.paidStatus);
+    if (this.settledRuns.has(run) || this.openRuns.has(run)) return notReady();
+    const amount = this.requirement.amount;
+    if (decoded.accepted.amount !== amount || authorization.value !== amount) {
+      return this.required(url);
+    }
+    if (this.used.has(authorization.nonce)) return this.error(url, 'nonce_already_used');
+    if (this.walletAtomic !== null && BigInt(amount) > this.walletAtomic) {
+      return this.error(url, this.insufficientError);
+    }
+    if (this.refuseSettle) {
+      this.openRuns.add(run);
+      return json({}, 402, {
+        'PAYMENT-RESPONSE': encodePaymentResponseHeader({
+          success: false,
+          errorReason: 'invalid_exact_evm_transaction_failed',
+          transaction: '',
+          network: NETWORK,
+        }),
+      });
+    }
+    this.used.add(authorization.nonce);
+    this.settledRuns.add(run);
+    this.paidAmounts.push(BigInt(amount));
+    this.settledFees += 1;
+    if (this.abortAfterSettle) {
+      this.abortAfterSettle = false;
+      throw new TypeError('fetch failed');
+    }
+    return json(this.body, 200, {
+      'PAYMENT-RESPONSE': encodePaymentResponseHeader({
+        success: true,
+        transaction: `0x${'ab'.repeat(32)}`,
+        network: NETWORK,
+        payer: authorization.from,
+      }),
+    });
+  }
 
   /** The escrow's `channels(id)`: balance and total claimed. */
   readonly readContract = async (args: { args?: readonly unknown[] }) => {
@@ -351,6 +430,9 @@ export class FakeRouter {
     });
   }
 }
+
+/** The router's answer for a run whose settlement is open. */
+const notReady = (): Response => json({ error: { code: 'router_unavailable' } }, 503);
 
 /** Whether a request's JSON body is the `warm` form. */
 async function isWarm(request: Request): Promise<boolean> {

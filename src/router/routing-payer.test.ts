@@ -14,20 +14,30 @@ import { readSpendSummary } from '../lib/wallet/spend';
 import { unlockDetails, type UnlockReason } from '../lib/wallet-unlock';
 import type { CommandContext } from '../context';
 import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from '@x402/core/http';
-import { CLIENT_ACCEPTS, requestDecision, RouteSkipped } from './decision';
+import {
+  CLIENT_ACCEPTS,
+  DEADLINE_AFTER_PAYMENT_SENT,
+  requestDecision,
+  ROUTE_PAID_PATH,
+  RouteSkipped,
+  type DecisionRoute,
+} from './decision';
 import { checkEligibility } from './eligibility-check';
 import {
   CHANNEL_DEPOSIT_ATOMIC,
+  FEE_ABOVE_CEILING,
   LEGACY_ROUTING_QUOTE_ATOMIC,
   payerDir,
   unpaidSentence,
 } from './fee';
 import { BASE, FakeRouter, payerDeps, TEST_POLICY, testSigner } from './fee-test-utils';
+import { readPaidRecords } from './paid';
 import { readRouterMemo, WARM_ABSENT_MS, writeRouterMemo } from './router-memo';
 import { DEPOSIT_GATE_TIMEOUT_MS, GATE_TIMEOUT_MS } from './gate';
 import { WALLET_REASONS } from './wallet-reasons';
 import {
   chainReader,
+  LocalSendBlocked,
   PAID_CALL_RESERVE_MS,
   reasonCode,
   RoutingPayer,
@@ -2232,5 +2242,294 @@ describe('a top-up of the routing balance is not spend', () => {
     route.refill!();
     await p.idle();
     expect(router.depositedOn).toEqual(['call', 'warm']);
+  });
+});
+
+describe('a routing fee paid with `exact`', () => {
+  const RUN_URL = `${BASE}${ROUTE_PAID_PATH}`;
+  const FEE_EXACT = 50_000n;
+  const exactRouter = () => new FakeRouter({ amount: FEE_EXACT.toString(), exact: true });
+  const runRoute = (p: RoutingPayer, fee = FEE_EXACT, serviceAtomic = 5_500n, approved = false) =>
+    p.routeFor(BASE, fee, approved, serviceAtomic, { run: 'run-1' });
+  const sendRun = (
+    route: DecisionRoute,
+    fetchImpl: typeof fetch,
+    opts: { timeoutMs?: number; run?: string } = {},
+  ) =>
+    route.send(RUN_URL, {
+      method: 'POST',
+      timeoutMs: opts.timeoutMs ?? 5_000,
+      jsonBody: { schemaVersion: 1, operation: 'x-post-search', run: opts.run ?? 'run-1' },
+      fetchImpl,
+    });
+  const why = async (work: Promise<unknown>) => {
+    const failed = await work.then(
+      () => undefined,
+      (err: unknown) => err,
+    );
+    expect(failed).toBeInstanceOf(RouteSkipped);
+    return (failed as RouteSkipped).why;
+  };
+  const committed = async () =>
+    (await readSpendSummary(dir, { now: () => clock }))?.committedAtomic ?? '0';
+  /** `inner`, keeping the signature header of each signed request. */
+  const signed = (inner: typeof fetch, seen: string[]): typeof fetch =>
+    (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const request = new Request(input, init);
+      const header = request.headers.get('payment-signature');
+      if (header !== null) seen.push(header);
+      return inner(request);
+    }) as typeof fetch;
+
+  it('signs one payment of the exact fee and counts it once, with no channel', async () => {
+    const router = exactRouter();
+    const p = payer(router);
+    const route = runRoute(p);
+    const answer = await sendRun(route, router.fetch);
+    route.refill?.();
+    await p.idle();
+
+    expect(answer).toMatchObject({ ok: true, status: 200 });
+    expect(router.log).toEqual([
+      'POST /api/x402-router/route unpaid',
+      'POST /api/x402-router/route paid',
+    ]);
+    expect(router.paidAmounts).toEqual([FEE_EXACT]);
+    expect(await committed()).toBe(FEE_EXACT.toString());
+    expect(route.paid?.()).toBe(true);
+    expect(route.authorized?.()).toBe(FEE_EXACT);
+    expect(await readPaidRecords(dir)).toMatchObject([
+      { label: 'Routing fee', settlement: 'settled', txHash: `0x${'ab'.repeat(32)}` },
+    ]);
+    expect(await channelFiles()).toEqual([]);
+  });
+
+  it('passes limits equal to the plan, and an approved run passes an empty budget', async () => {
+    const router = exactRouter();
+    const total = FEE_EXACT + 5_500n;
+    const p = payer(router, {
+      policy_: { maxAutoSpendAtomic: total, sessionBudgetAtomic: total },
+    });
+    await sendRun(runRoute(p), router.fetch);
+    const other = exactRouter();
+    const none = payer(other, { policy_: { maxAutoSpendAtomic: 0n, sessionBudgetAtomic: 0n } });
+    await sendRun(none.routeFor(BASE, FEE_EXACT, true, 5_500n, { run: 'run-2' }), other.fetch, {
+      run: 'run-2',
+    });
+    expect([router.settledFees, other.settledFees]).toEqual([1, 1]);
+  });
+
+  it.each<[string, { fee?: bigint; wallet?: bigint; policy?: Partial<SpendPolicy> }, string]>([
+    ['a 402 above the approved fee', { fee: FEE_EXACT - 1n }, FEE_ABOVE_CEILING],
+    ['a wallet short of the service and the fee', { wallet: FEE_EXACT + 5_499n }, 'wallet_low'],
+    [
+      'a router the allowlist does not name',
+      { policy: { allowlistCreators: ['a.example'] } },
+      'not_allowlisted',
+    ],
+  ])('signs nothing for %s', async (_, o, expected) => {
+    const router = exactRouter();
+    const signTypedData = vi.fn();
+    const p = payer(router, {
+      policy_: o.policy,
+      getSigner: async () => ({ ...testSigner(wallet), signTypedData }),
+      ...(o.wallet !== undefined ? { walletBalance: async () => o.wallet! } : {}),
+    });
+    expect(await why(sendRun(runRoute(p, o.fee), router.fetch))).toBe(expected);
+    expect(signTypedData).not.toHaveBeenCalled();
+    expect(router.paidRequests()).toBe(0);
+    expect(await committed()).toBe('0');
+  });
+
+  it('stops where the balance cannot be read, since the fee leaves the wallet now', async () => {
+    const router = exactRouter();
+    const p = payer(router, { walletBalance: async () => null });
+    expect(await why(sendRun(runRoute(p), router.fetch))).toBe('balance_unreadable');
+    expect(router.paidRequests()).toBe(0);
+  });
+
+  it('sends no payment where the ledger cannot take the count', async () => {
+    const router = exactRouter();
+    const p = payer(router, {
+      authorizer: (policy) => ({
+        ...payerDeps(router, dir, wallet).authorizer(policy),
+        commit: async () => {
+          throw new Error('ledger is read only');
+        },
+      }),
+    });
+    expect(await why(sendRun(runRoute(p), router.fetch))).toBe('payment_failed');
+    expect(router.paidRequests()).toBe(0);
+  });
+
+  /** One unconfirmed record of the fee, with nothing that could be signed again. */
+  async function expectListed(router: FakeRouter): Promise<void> {
+    expect(await readPaidRecords(dir)).toEqual([
+      expect.objectContaining({
+        capabilityId: 'routing-fee',
+        provider: 'EverVerb',
+        label: 'Routing fee',
+        url: RUN_URL,
+        sent: 'x-post-search',
+        amountAtomic: FEE_EXACT.toString(),
+        settlement: 'unknown',
+        payer: wallet.address,
+        authorization: expect.objectContaining({ nonce: router.nonces[0] ?? expect.any(String) }),
+        routingFee: { run: 'run-1' },
+      }),
+    ]);
+  }
+
+  it('goes on where a 2xx names no settlement, and lists the fee as unconfirmed', async () => {
+    const router = exactRouter();
+    const p = payer(router);
+    const route = runRoute(p);
+    const bare: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const answer = await router.fetch(request);
+      return request.headers.has('payment-signature')
+        ? new Response(await answer.text(), { status: 200 })
+        : answer;
+    };
+    expect(await sendRun(route, bare)).toMatchObject({ ok: true, status: 200 });
+    await expectListed(router);
+    expect(route.listed?.()).toBe(true);
+    expect(await committed()).toBe(FEE_EXACT.toString());
+  });
+
+  it.each<[string, (router: FakeRouter) => void]>([
+    ['a refused settlement (402)', (router) => (router.refuseSettle = true)],
+    ['a 503', (router) => (router.paidStatus = 503)],
+    ['a 400', (router) => (router.paidStatus = 400)],
+  ])('stops on %s, keeps the fee counted and asks nothing more', async (_, set) => {
+    const router = exactRouter();
+    set(router);
+    const p = payer(router);
+    const route = runRoute(p);
+    expect(await why(sendRun(route, router.fetch))).toBe(DEADLINE_AFTER_PAYMENT_SENT);
+    const asked = router.log.length;
+    expect(await why(sendRun(route, router.fetch))).toBe(DEADLINE_AFTER_PAYMENT_SENT);
+    expect(router.log.length).toBe(asked);
+    expect(await committed()).toBe(FEE_EXACT.toString());
+    await expectListed(router);
+  });
+
+  it('takes the count back where the request never left this machine', async () => {
+    const router = exactRouter();
+    const p = payer(router);
+    const blocked: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (request.headers.has('payment-signature')) throw new LocalSendBlocked(new Error('no'));
+      return router.fetch(request);
+    };
+    expect(await why(sendRun(runRoute(p), blocked))).toBe('payment_failed');
+    expect(await committed()).toBe('0');
+    expect(await readPaidRecords(dir)).toEqual([]);
+  });
+
+  it('gets the run at $0 where the answer was lost after the settlement', async () => {
+    const router = exactRouter();
+    router.abortAfterSettle = true;
+    const p = payer(router);
+    const route = runRoute(p);
+    expect(await why(sendRun(route, router.fetch))).toBe(DEADLINE_AFTER_PAYMENT_SENT);
+    expect(await sendRun(route, router.fetch)).toMatchObject({ ok: true, status: 200 });
+    expect(router.log.slice(1)).toEqual([
+      'POST /api/x402-router/route paid',
+      'POST /api/x402-router/route unpaid',
+    ]);
+    expect(router.nonces).toHaveLength(1);
+    expect(await committed()).toBe(FEE_EXACT.toString());
+  });
+
+  it('sends the same authorization again where the first never arrived', async () => {
+    const router = exactRouter();
+    router.dropBeforeArrive = true;
+    const seen: string[] = [];
+    const fetchImpl = signed(router.fetch, seen);
+    const p = payer(router);
+    const route = runRoute(p);
+    expect(await why(sendRun(route, fetchImpl))).toBe(DEADLINE_AFTER_PAYMENT_SENT);
+    expect(await sendRun(route, fetchImpl)).toMatchObject({ ok: true, status: 200 });
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toBe(seen[0]);
+    expect(router.settledFees).toBe(1);
+    expect(await committed()).toBe(FEE_EXACT.toString());
+  });
+
+  it.each<[string, (router: FakeRouter) => void]>([
+    ['a 402 of another amount', (router) => (router.requirement.amount = '40000')],
+    ['a 503 for an open settlement', (router) => router.openRuns.add('run-1')],
+  ])('signs nothing more on %s', async (_, set) => {
+    const router = exactRouter();
+    router.dropBeforeArrive = true;
+    const seen: string[] = [];
+    const fetchImpl = signed(router.fetch, seen);
+    const p = payer(router);
+    const route = runRoute(p);
+    await why(sendRun(route, fetchImpl));
+    set(router);
+    expect(await why(sendRun(route, fetchImpl))).toBe(DEADLINE_AFTER_PAYMENT_SENT);
+    expect(seen).toHaveLength(1);
+    expect(await committed()).toBe(FEE_EXACT.toString());
+  });
+
+  it('never cuts a sent payment, and sends again only after it ends', async () => {
+    holdTime();
+    const router = exactRouter();
+    let release!: () => void;
+    router.hold = new Promise((resolve) => (release = resolve));
+    const armed = delayArmed(router);
+    const p = payer(router);
+    const route = runRoute(p);
+    const first = why(sendRun(route, router.fetch, { timeoutMs: 3_500 }));
+    await armed;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await first).toBe(DEADLINE_AFTER_PAYMENT_SENT);
+    await expectListed(router);
+
+    const asked = router.log.length;
+    const second = sendRun(route, router.fetch, { timeoutMs: 3_500 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(router.log.length).toBe(asked);
+    router.hold = null;
+    release();
+    expect(await second).toMatchObject({ ok: true, status: 200 });
+    await p.idle();
+    expect(router.nonces).toHaveLength(1);
+    // The late answer named its settlement, so the record is finished.
+    expect(await readPaidRecords(dir)).toMatchObject([
+      { settlement: 'settled', txHash: `0x${'ab'.repeat(32)}` },
+    ]);
+  });
+
+  it('waits for no top-up of the routing balance', async () => {
+    const batch = new FakeRouter();
+    let release!: () => void;
+    batch.hold = new Promise((resolve) => (release = resolve));
+    const held = delayArmed(batch);
+    const exact = exactRouter();
+    const p = payer(batch);
+    await p.prewarm();
+    const topUp = p.topUpIfLow(BASE);
+    await held;
+    expect(await sendRun(runRoute(p), exact.fetch)).toMatchObject({ ok: true, status: 200 });
+    expect(batch.deposits).toBe(0);
+    batch.hold = null;
+    release();
+    await topUp;
+    await p.idle();
+    expect(batch.deposits).toBe(1);
+  });
+
+  it('pays a batch run with one unsigned and one signed request', async () => {
+    const router = new FakeRouter({ amount: '750' });
+    const p = payer(router);
+    await sendRun(runRoute(p, 750n), router.fetch);
+    await p.idle();
+    expect(router.log).toEqual([
+      'POST /api/x402-router/route unpaid',
+      'POST /api/x402-router/route paid',
+    ]);
   });
 });

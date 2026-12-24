@@ -623,6 +623,7 @@ export async function runOperation(
       [call.operation],
       deps,
       footer,
+      route,
     );
     if ('stop' in answered) return answered.stop;
     const { served, settingsHash, resent } = answered;
@@ -724,6 +725,7 @@ async function runAnswer(
   operations: readonly string[],
   deps: RequestToolDeps,
   footer: LookupFooter,
+  route: DecisionRoute | undefined,
 ): Promise<
   | { stop: RequestToolResult }
   | { served: Served; settingsHash: string | undefined; resent: boolean }
@@ -731,9 +733,11 @@ async function runAnswer(
   if (asked.status === 'skipped') {
     await footer.done('native');
     if (asked.why === DEADLINE_AFTER_PAYMENT_SENT) {
+      // Only a fee paid from the wallet has a record to point at.
+      const where = route?.listed?.() === true ? ' "eververb payments" shows it.' : '';
       const sent = fail(
         'native',
-        'A routing payment went out, and this call ran out of time before its answer. `eververb mcp` lets it finish so it is recorded; no service was paid.',
+        `A routing payment went out, and no answer confirmed it before this call ended. No service was paid.${where}`,
         { nextStep: 'Use your own tools for this one.' },
       );
       return { stop: { ...sent, envelope: { ...sent.envelope, routingPaymentSent: true } } };
@@ -1491,6 +1495,7 @@ export async function runOperationSet(
       [...new Set(wanted.map(({ operation }) => operation))],
       deps,
       footer,
+      route,
     );
     if ('stop' in answered) return answered.stop;
     const { served, settingsHash, resent } = answered;

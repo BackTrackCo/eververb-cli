@@ -3,10 +3,16 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { encodePaymentResponseHeader } from '@x402/core/http';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { testWalletProvider, buildPaymentRequired } from '../lib/read-test-utils';
 import { httpRequest } from '../lib/http';
 import { resolveSpendAuthorizer } from '../lib/wallet';
+import { readSpendSummary } from '../lib/wallet/spend';
+import { FakeRouter, payerDeps } from './fee-test-utils';
+import { readPaidRecords } from './paid';
+import { RoutingPayer } from './routing-payer';
 import { createQuote, readQuote } from '../lib/spend-quotes';
 import type { CommandContext } from '../context';
 import {
@@ -1933,5 +1939,77 @@ describe("the router's real answers", () => {
     expect(stopped.envelope.status).not.toBe('fulfilled');
     expect(stopped.summary).toContain('Read the operation again');
     expect(stub.totalSignatures()).toBe(0);
+  });
+});
+
+describe('an operation run whose routing fee is an `exact` payment', () => {
+  const wallet = privateKeyToAccount(generatePrivateKey());
+
+  /** `stub`, its paid route asking one `exact` payment of $0.05, paid by a real payer. */
+  function exactRun(lose = false) {
+    const fake = new FakeRouter({ amount: '50000', exact: true });
+    const stub = new Stub({ lead: SPEC_A(), runFeeAtomic: '50000' }, [A]);
+    stub.answer.operationsById = {
+      [OP]: { ...OPERATION, price: { ...OPERATION.price, feeAtomic: '50000' } },
+    };
+    const inner = stub.fetch;
+    let signed = 0;
+    stub.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(input) !== `${ROUTER}${ROUTE_PAID_PATH}`) return inner(input, init);
+      // An unsigned second ask finds the settlement still open.
+      if (lose && signed > 0) return new Response('{}', { status: 503 });
+      if (!new Headers(init?.headers).has('payment-signature')) return fake.fetch(input, init);
+      signed += 1;
+      if (lose) throw new TypeError('fetch failed');
+      const answer = await inner(input, init);
+      const headers = new Headers(answer.headers);
+      headers.set(
+        'PAYMENT-RESPONSE',
+        encodePaymentResponseHeader({
+          success: true,
+          transaction: `0x${'ab'.repeat(32)}`,
+          network: 'eip155:84532',
+        }),
+      );
+      return new Response(await answer.text(), { status: answer.status, headers });
+    }) as typeof fetch;
+    const payer = new RoutingPayer(payerDeps(fake, dir, wallet));
+    const d = {
+      ...deps(stub),
+      route: (...args: Parameters<NonNullable<RequestToolDeps['route']>>) =>
+        payer.routeFor(...args),
+    };
+    return { stub, payer, d, signed: () => signed };
+  }
+
+  it('pays the fee once from the wallet and counts it with the service', async () => {
+    const { payer, d, signed } = exactRun();
+    const result = await runRequestTool({ operation: OP, input: INPUT }, d);
+    await payer.idle();
+    expect(result.envelope).toMatchObject({
+      status: 'fulfilled',
+      receipt: {
+        routingFee: { amount: '$0.05', paid: true },
+        service: { state: 'paid', amount: '$0.005' },
+      },
+    });
+    expect(signed()).toBe(1);
+    expect((await readSpendSummary(dir))?.committedAtomic).toBe('55000');
+  });
+
+  it('says a payment went out, and where it is listed, when no answer confirms it', async () => {
+    const { stub, payer, d, signed } = exactRun(true);
+    const result = await runRequestTool({ operation: OP, input: INPUT }, d);
+    await payer.idle();
+    expect(result.envelope).toMatchObject({ status: 'native', routingPaymentSent: true });
+    expect(result.envelope.reason).toBe(
+      'A routing payment went out, and no answer confirmed it before this call ended. No service was paid. "eververb payments" shows it.',
+    );
+    expect(signed()).toBe(1);
+    expect(stub.totalSignatures()).toBe(0);
+    expect((await readSpendSummary(dir))?.committedAtomic).toBe('50000');
+    expect(await readPaidRecords(dir)).toMatchObject([
+      { capabilityId: 'routing-fee', settlement: 'unknown', sent: OP },
+    ]);
   });
 });

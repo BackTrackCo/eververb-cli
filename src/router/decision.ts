@@ -1455,6 +1455,9 @@ export interface DecisionRoute {
   /** The most the last call's signed payment could charge: the fee its 402 stated, 0n when
    *  nothing was signed. */
   authorized?: () => bigint;
+  /** A fee this route paid from the wallet has a record that `eververb
+   *  payments` lists. */
+  listed?: () => boolean;
 }
 
 /** The paid route gave this call no answer: the wallet locked, low or over

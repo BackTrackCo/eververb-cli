@@ -5,10 +5,35 @@ import { FileClientChannelStorage } from '@x402/evm/batch-settlement/client/file
 import { afterEach, expect, it } from 'vitest';
 import { payerDir } from './fee';
 import { channelCredit, routingSpent } from './channel-credit';
+import { appendPaidRecord, type PaidRecord } from './paid';
 import { modelChannelDir } from './model-channel';
 let dir: string;
 afterEach(async () => {
   if (dir) await rm(dir, { recursive: true, force: true });
+});
+it('adds the routing fees paid from the wallet to what routing has cost', async () => {
+  dir = await mkdtemp(join(tmpdir(), 'direct-fee-'));
+  const address = `0x${'12'.repeat(20)}`;
+  const fee = (over: Partial<PaidRecord>): PaidRecord => ({
+    version: 1,
+    ts: '2026-12-24T10:00:00.000Z',
+    capabilityId: 'routing-fee',
+    provider: 'EverVerb',
+    url: 'https://router.test/api/x402-router/route',
+    sent: 'x-post-search',
+    amountAtomic: '50000',
+    settlement: 'settled',
+    savedFiles: [],
+    payer: address,
+    routingFee: { run: 'run-1' },
+    ...over,
+  });
+  await appendPaidRecord(dir, fee({}));
+  // Not confirmed, another wallet's, and a tool's payment: none is a settled fee of this one.
+  await appendPaidRecord(dir, fee({ settlement: 'unknown' }));
+  await appendPaidRecord(dir, fee({ payer: `0x${'34'.repeat(20)}` }));
+  await appendPaidRecord(dir, fee({ routingFee: undefined }));
+  expect(await routingSpent(dir, address)).toBe(50_000n);
 });
 it('shows the inference credit separately from routing credit', async () => {
   dir = await mkdtemp(join(tmpdir(), 'model-credit-'));

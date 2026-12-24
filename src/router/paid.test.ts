@@ -21,6 +21,7 @@ import {
   type PaidRecord,
 } from './paid';
 import { runPaymentsList, runPaymentsReconcile } from './payments';
+import { testCtx } from '../context-test-utils';
 import { readSpendSummary } from '../lib/spend-ledger';
 import { createLocalSpendAuthorizer, releaseUnchargedExposure } from '../lib/wallet/spend';
 
@@ -575,6 +576,45 @@ describe('resolving a settlement left unknown', () => {
     };
     expect(await chargedOnChain(sepolia, RPC, { fetchImpl: used })).toBe('unknown');
     expect(targets).toEqual([TOKEN]);
+  });
+
+  /** A run's fee no answer confirmed, counted under its run as the payer counts it. */
+  it.each<[string, boolean, string, string]>([
+    ['gives an unused routing fee back by its run', false, 'not_charged', '250'],
+    ['keeps a used one counted', true, 'settled', '50250'],
+  ])('%s', async (_, used, settlement, committed) => {
+    const spend = createLocalSpendAuthorizer({
+      dir,
+      policy: { maxAutoSpendAtomic: 0n, sessionBudgetAtomic: 0n, allowlistCreators: [] },
+      now: () => NOW,
+    });
+    for (const [run, amount] of [
+      ['run-1', 50_000n],
+      ['run-2', 250n],
+    ] as const) {
+      await spend.commit(undefined, amount, {
+        exposureAtomic: amount,
+        nonce: `routing-fee:${run}`,
+      });
+    }
+    await ledger([
+      JSON.stringify(
+        record(1, {
+          capabilityId: 'routing-fee',
+          provider: 'EverVerb',
+          amountAtomic: '50000',
+          routingFee: { run: 'run-1' },
+        }),
+      ),
+    ]);
+    const opts = { rpcUrl: RPC, fetchImpl: rpc(new Set(used ? [nonce(1)] : [])), now: () => NOW };
+    await reconcilePayments(dir, opts);
+    expect((await reconcilePayments(dir, opts)).checked).toBe(0);
+
+    expect((await read())[0]!.settlement).toBe(settlement);
+    expect((await readSpendSummary(dir, { now: () => NOW }))?.committedAtomic).toBe(committed);
+    const listed = await runPaymentsList(testCtx(dir, { json: false }));
+    expect(listed.humanLines?.[1]).toMatch(/EverVerb +Routing fee /);
   });
 
   it('asks about at most three per pass, and keeps an unanswered one unknown', async () => {
