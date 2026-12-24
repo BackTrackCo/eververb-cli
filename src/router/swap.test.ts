@@ -11,7 +11,7 @@ import { runSwap } from './swap';
 import { writeRouterMemo } from './router-memo';
 import { runNativeHook } from './hooks';
 import { hashNow } from './settings-test-utils';
-import { acceptsFor, ROUTER_PATH } from './decision';
+import { acceptsFor, DEADLINE_AFTER_PAYMENT_SENT, ROUTER_PATH, RouteSkipped } from './decision';
 
 /**
  * THE SWAP (plan 36): with "Run EverVerb's picks automatically" on, a native
@@ -507,6 +507,26 @@ describe('the swap of a bound operation input', () => {
     expect(ran.summary).toContain("EverVerb's routing fee for it was paid");
     expect(net.paidRoute).toHaveLength(1);
     expect(net.provider).toEqual([]);
+  });
+
+  it('hands back a run whose fee may have left without saying nothing was sent', async () => {
+    const net = taskNetwork();
+    const { hook, request } = depsFor(net.fetchImpl);
+    const ran = await runSwap(event(), hook, {
+      ...request,
+      route: () => ({
+        send: async () => {
+          throw new RouteSkipped(DEADLINE_AFTER_PAYMENT_SENT);
+        },
+      }),
+    } as never);
+    expect(ran.envelope).toMatchObject({
+      status: 'native',
+      swap: 'handback',
+      routingPaymentSent: true,
+    });
+    expect(ran.summary).not.toContain('before anything was sent');
+    expect(ran.summary).toContain('a routing payment went out with no answer');
   });
 
   it('hands back a run over the per-call limit, with nothing sent to the paid route or the provider', async () => {

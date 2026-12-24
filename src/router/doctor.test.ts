@@ -156,7 +156,7 @@ describe('routingFeeRow', () => {
     [
       'budget_reached',
       routing(READY, { feeRefusal: 'budget_reached' }),
-      "today's spend limit is used up",
+      "today's remaining spend limit does not cover this call",
       'Room comes back when the daily budget resets, or raise it with `eververb config set sessionBudget <usd>`.',
     ],
     [

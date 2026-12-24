@@ -161,6 +161,16 @@ async function runOperationSwap(
         envelope: { ...back.envelope, receipt: envelope.receipt, cost: envelope.cost },
       };
     }
+    // A fee payment that left with no answer is not "nothing was sent".
+    if (envelope.routingPaymentSent === true) {
+      const back = handBack(
+        `it stopped before the service was paid, and a routing payment went out with no answer (${String(envelope.reason ?? status)})`,
+      );
+      return {
+        ...back,
+        envelope: { ...back.envelope, routingPaymentSent: true, cost: envelope.cost },
+      };
+    }
     return handBack(`it stopped before anything was sent (${String(envelope.reason ?? status)})`);
   }
   const row =

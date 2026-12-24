@@ -54,7 +54,7 @@ export function limitsUsd(limits: RouterLimits): { maxAutoSpend: string; session
 }
 
 /** The fee terms shown with the spending-limit question. */
-export const ROUTING_FEE_TERMS = `EverVerb charges ${ROUTING_FEE_PERCENT}% of the estimated tool cost for paid recommendations. Tool use is billed separately. Routing top-ups count toward your limits.`;
+export const ROUTING_FEE_TERMS = `EverVerb adds a ${ROUTING_FEE_PERCENT}% routing fee to the estimated tool cost. Tool use is billed separately. Routing top-ups count toward your limits.`;
 
 const DEFAULTS_USD = limitsUsd(ROUTER_DEFAULTS);
 

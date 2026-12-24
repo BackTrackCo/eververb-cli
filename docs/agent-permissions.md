@@ -48,7 +48,7 @@ Changing global limits is a normal config write: the CLI does not distinguish a 
 
 EverVerb charges 5% of the estimated tool cost to route a paid run. A routing top-up can grow to cover the fee, up to your per-call limit and remaining daily budget. It counts toward automatic spending once. Fees paid from routing credit still respect your per-call limit and do not use daily funds a second time. Unused credit remains yours. [How a deposit is sized and counted →](./router-reference.md#routing-fee-and-deposit)
 
-A call over its automatic allowance pays nothing and returns `needs_approval`. Claude Code offers a host-enforced approval prompt for that exact quote; an approved call is manual spending outside the automatic budget, still bounded by the balance, and does not change your limits. Codex and other hosts without that prompt refuse the call.
+A call over its automatic allowance pays nothing and returns `needs_approval`. Claude Code offers a host-enforced approval prompt for that exact quote; an approved call is manual spending outside the automatic budget, still bounded by the balance, and does not change your limits. A routing top-up it needs still counts toward your automatic limits, and can stop it. Codex and other hosts without that prompt refuse the call.
 
 `eververb pay <url>` is a separate, user-consented payment path. It requires consent for every positive payment and does not use the automatic limits. It must never be an agent's workaround for a refused router call. [Direct-payment contract →](./router-reference.md#direct-payments)
 
@@ -93,7 +93,7 @@ Bash(eververb config prefer:*)
 
 Ask your assistant to use your own Apify, fal, Firecrawl or Exa account, or any MCP server by its https address, and it runs `eververb connect <name>`. You approve the sign-in in your browser; where no browser can open, run `eververb connect <name> --paste` in your own terminal and type the key at its hidden prompt. Never paste a key into a chat. EverVerb checks the account's tools for free, keeps the sign-in encrypted on this machine with its key in your OS keychain, and puts the account first for its jobs unless you say `--no-prefer`. No token, key or code reaches EverVerb's server; the router only learns which of the accounts it lists are connected here. [Every command →](./router-reference.md#your-own-accounts)
 
-Your own plan pays for calls on your account: they don't count toward `maxAutoSpend` or the daily budget, which cap your EverVerb balance only. When the account refuses a call (its sign-in expired, or its plan or rate limit ran out), EverVerb stops with the reason and offers its own tool for the job with its price, and nothing is charged until you pick. `eververb config fallback on --source <account>` makes that switch automatic for one account. Routing still costs its small fee from the balance.
+Your own plan pays for calls on your account: they don't count toward `maxAutoSpend` or the daily budget, which cap your EverVerb balance only. When the account refuses a call (its sign-in expired, or its plan or rate limit ran out), EverVerb stops with the reason and offers its own tool for the job with its price, and nothing is charged until you pick. `eververb config fallback on --source <account>` makes that switch automatic for one account. A paid EverVerb run still has its routing fee.
 
 `eververb status` and `eververb usage` only read: your balance from the chain, this machine's files and your settings. These rules let your assistant read them without a prompt each time:
 
@@ -139,4 +139,4 @@ EverVerb runs from its own verified runtime, so changing system Node does not st
 
 `eververb uninstall` removes the applicable project or user integration and keeps the wallet, spend ledger and config. `--all` removes all installations; the shared runtime is removed only when none remain. For npm installations, uninstall EverVerb before `npm uninstall -g eververb`.
 
-`eververb config set router.enabled false` stops EverVerb's offers and their routing fee. Calls your agent makes still work, under the same spend limits. A repository's disabled setting cannot be loosened by a child directory.
+`eververb config set router.enabled false` stops EverVerb's offers. Calls your agent makes still work, under the same spend limits. A repository's disabled setting cannot be loosened by a child directory.

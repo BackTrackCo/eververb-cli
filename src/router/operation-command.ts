@@ -44,6 +44,7 @@ function failureOf(result: RequestToolResult): CliError {
     | undefined;
   const moved =
     result.envelope['possiblyPaid'] === true ||
+    result.envelope['routingPaymentSent'] === true ||
     receipt?.routingFee?.paid === true ||
     receipt?.service?.state === 'paid' ||
     receipt?.services?.some((service) => service?.state === 'paid') === true;

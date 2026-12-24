@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEADLINE_AFTER_PAYMENT_SENT, RouteSkipped } from './decision';
+import { DEADLINE_AFTER_PAYMENT_SENT, PAYMENT_FAILED, RouteSkipped } from './decision';
 import { requestRunOnce } from './operation-request';
 
 function once(why: string[]) {
@@ -27,5 +27,24 @@ describe('requestRunOnce', () => {
       why: DEADLINE_AFTER_PAYMENT_SENT,
       resent: true,
     });
+  });
+
+  it('keeps a first failed payment that may have left, as it keeps a late one', async () => {
+    let n = 0;
+    const out = await requestRunOnce(
+      { operation: 'x', run: 'r1', caps: { fee: 1n, service: 1n } },
+      {
+        baseUrl: 'https://router.example',
+        ctx: { flags: { timeout: 1000 } },
+        route: {
+          send: async () => {
+            throw n++ === 0
+              ? new RouteSkipped(PAYMENT_FAILED, { sent: true })
+              : new RouteSkipped('budget_reached');
+          },
+        },
+      } as never,
+    );
+    expect(out).toMatchObject({ status: 'skipped', why: PAYMENT_FAILED, sent: true });
   });
 });

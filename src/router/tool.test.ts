@@ -1925,7 +1925,7 @@ describe('an offer with a request spec', () => {
       nextStep: 'Change the input and call again with the same id.',
     });
     const reason = String(result.envelope.reason);
-    expect(reason).toContain("prices this input at $1.5, over this spec's $1 ceiling");
+    expect(reason).toContain('The live price is higher than the approved $1, so nothing was paid.');
     expect(reason).not.toContain('fresh decision');
     expect(calls.filter((call) => call.paid)).toEqual([]);
     expect(auth.authorize).not.toHaveBeenCalled();

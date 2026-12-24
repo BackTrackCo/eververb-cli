@@ -1017,7 +1017,10 @@ export class RoutingPayer {
       // A payment went out and the call's time ended before its answer did,
       // detached or with the body still arriving: no fault, it was charged.
       const late = call.detached === true || (call.paid && response.kind === 'timeout');
-      throw new RouteSkipped(late ? DEADLINE_AFTER_PAYMENT_SENT : PAYMENT_FAILED, answered);
+      throw new RouteSkipped(late ? DEADLINE_AFTER_PAYMENT_SENT : PAYMENT_FAILED, {
+        ...answered,
+        ...(call.paid ? { sent: true } : {}),
+      });
     }
     // Another session's call was in flight on the channel (nothing was
     // charged), or the facilitator found the wallet below the deposit: the
