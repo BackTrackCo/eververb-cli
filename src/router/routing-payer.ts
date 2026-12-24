@@ -646,6 +646,15 @@ export class RoutingPayer {
             });
           }
           if (response.status !== 402) return response;
+          // No top-up can make a payment this client cannot, so none is waited for.
+          if (
+            !this.deps.modelLane &&
+            !chosenOffer(offersFromHeader(headers?.get('payment-required')))
+          ) {
+            this.note(PAYMENT_UNSUPPORTED, call, sent);
+            this.reportRouting(PAYMENT_UNSUPPORTED);
+            throw new RouteSkipped(PAYMENT_UNSUPPORTED, { answered: true });
+          }
           // Its bounded body and exact headers become the SDK's first answer
           // after the top-up, without asking or charging this prompt twice.
           firstChallenge = new Response(response.text, { status: 402, headers });

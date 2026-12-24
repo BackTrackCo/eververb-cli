@@ -2249,4 +2249,32 @@ describe('a payment kind this client cannot make', () => {
     expect(router.paidRequests()).toBe(0);
     expect((await readSpendSummary(dir, { now: () => clock }))?.committedAtomic ?? '0').toBe('0');
   });
+
+  it('is named at once, also while a top-up is in flight', async () => {
+    const router = new FakeRouter();
+    router.delayMs = 1_500;
+    const p = payer(router, { now: () => Date.now() });
+    await p.prewarm();
+    const topping = p.topUpIfLow(BASE);
+    await delayArmed(router);
+    router.delayMs = 0;
+    router.requirement.scheme = 'exact';
+    const outcome = await requestDecision(
+      'tool',
+      { query: 'q' },
+      {
+        ctx: ctx(),
+        baseUrl: BASE,
+        fetchImpl: router.fetch,
+        timeoutMs: PAID_CALL_RESERVE_MS + 200,
+        route: p.routeFor(BASE),
+      },
+    );
+    expect(outcome).toMatchObject({
+      status: 'skipped',
+      why: 'payment_unsupported',
+      answered: true,
+    });
+    await topping;
+  });
 });
