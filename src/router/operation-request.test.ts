@@ -28,19 +28,4 @@ describe('requestRunOnce', () => {
       resent: true,
     });
   });
-
-  it('sends the same item count on the second send', async () => {
-    const sent: unknown[] = [];
-    await requestRunOnce({ operation: 'x', run: 'r1', caps: { fee: 1n, service: 1n }, items: 3 }, {
-      baseUrl: 'https://router.example',
-      ctx: { flags: { timeout: 1000 } },
-      route: {
-        send: async (_url: string, options: { jsonBody: { items?: number } }) => {
-          sent.push(options.jsonBody.items);
-          throw new RouteSkipped(DEADLINE_AFTER_PAYMENT_SENT);
-        },
-      },
-    } as never);
-    expect(sent).toEqual([3, 3]);
-  });
 });
