@@ -255,7 +255,7 @@ const UNPAID: Record<string, { reason: string; fix: string }> = {
     fix: 'Run `eververb doctor`.',
   },
   [FEE_ABOVE_CEILING]: {
-    reason: 'the fee is higher than the total you approved',
+    reason: 'the fee is higher than the fee quoted for this call',
     fix: 'Your usual tools still work.',
   },
   [NO_PAYER]: {
@@ -319,7 +319,7 @@ export function unpaidSentence(
   const fix = reader === 'agent' ? agentFixFor(why, u.fix) : (PERSON_FIX[why] ?? u.fix);
   const reason =
     why === FEE_ABOVE_CEILING && quotedAtomic !== undefined
-      ? `the fee of $${usd(quotedAtomic)} is higher than the total you approved`
+      ? `the fee of $${usd(quotedAtomic)} is higher than the fee quoted for this call`
       : u.reason;
   return `EverVerb could not pay the routing fee (${reason}). Free routing still works. ${fix}`;
 }

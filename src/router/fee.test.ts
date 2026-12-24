@@ -163,7 +163,7 @@ describe('unpaidSentence', () => {
     not_allowlisted:
       'EverVerb could not pay the routing fee (allowlistCreators does not include the router). Free routing still works. Run `eververb doctor`.',
     fee_above_ceiling:
-      'EverVerb could not pay the routing fee (the fee is higher than the total you approved). Free routing still works. Your usual tools still work.',
+      'EverVerb could not pay the routing fee (the fee is higher than the fee quoted for this call). Free routing still works. Your usual tools still work.',
   };
 
   it('keeps actionable reasons, with no funding imperative in automatic fallback', () => {

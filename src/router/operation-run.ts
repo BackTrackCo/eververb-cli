@@ -1058,7 +1058,8 @@ async function attemptService(
     at.attemptNumber !== undefined
       ? { n: at.attemptNumber, claim: at.claim, report: true }
       : undefined;
-  const paid = await paySpec(prepared.prepared, { slot: at.slot }, deps, footer, reportDeps, take);
+  const service = { ...prepared.prepared, runFeePaid: at.feePaid > 0n };
+  const paid = await paySpec(service, { slot: at.slot }, deps, footer, reportDeps, take);
   const money = { amountAtomic: paid.left.amountAtomic, signed: paid.left.signed };
   const tx = paid.left.txHash !== undefined ? { txHash: paid.left.txHash } : {};
   const result = paid.result;

@@ -104,7 +104,7 @@ An offer is free. EverVerb charges 5% of the estimated tool cost to route a paid
 
 Small routing fees come from a prepaid balance. EverVerb moves $0.05 from your wallet to it when it runs low. That money stays yours until a fee uses it, and only the fee counts toward your limits. `eververb refund` returns what is left. It is never spent on a provider call.
 
-EverVerb tops the balance up when its MCP server starts or the balance falls below $0.003, and after a run's services are paid. With `router.enabled false` there is no startup top-up. A paid call waits for a top-up in progress up to its deadline. If a run needs more credit, it carries its own deposit.
+EverVerb tops the balance up when its MCP server starts or the balance falls below $0.003, and after a run's services are paid. After `eververb refund`, no session start tops it up until a fee is paid again. With `router.enabled false` there is no startup top-up. A paid call waits for a top-up in progress up to its deadline. If a run needs more credit, it carries its own deposit.
 
 - **Size.** A deposit is normally $0.05. It grows only to cover a larger fee. A wallet under $0.10 moves $0.01, or the shortfall of the current fee, and keeps at least $0.01. A run keeps its total quoted service maximum in the wallet.
 - **Limits.** A deposit is not spending, so it meets no limit. With a per-call limit or a daily budget of 0, no automatic top-up starts. A run you approved then deposits only what its fee lacks.
@@ -112,7 +112,7 @@ EverVerb tops the balance up when its MCP server starts or the balance falls bel
 
 Each fee counts toward your per-call limit and daily budget from the moment it is sent, and obeys the creator allowlist. A run's fee and service maximum are checked and held as one payment, so two calls at one time cannot use the same room. An answer that shows no fee was taken (a 4xx or 5xx, or a settlement of $0) gives the count back. A lost answer keeps it, and does not prove that no money moved.
 
-Offers show no fee. `eververb balance` shows the routing cost beside the funds set aside, and `eververb status --json` shows the routing credit and that cost. The cost is the deposits sent less the credit they still hold, estimated locally from the channel records on this machine; it is separate from today's spend, and it starts over after `eververb refund` removes a record. An install whose limits were approved before these terms is told them once, on its first routing call after the update. No limit changes.
+Offers show no fee. `eververb balance` shows the routing cost beside the funds set aside, and `eververb status --json` shows the routing credit and that cost. The cost is the deposits sent less the credit they still hold, estimated locally from the channel records on this machine; it is separate from today's spend. An install whose limits were approved before these terms is told them once, on its first routing call after the update. No limit changes.
 
 ### Whole-call limits
 

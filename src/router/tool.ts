@@ -1322,6 +1322,8 @@ export interface PreparedSpec {
   /** The merged input, masked: what is shown and recorded as sent. */
   sentInput: Record<string, unknown>;
   built: SpecRequest;
+  /** The service of a routed run whose routing fee was paid. */
+  runFeePaid?: boolean;
 }
 
 /**
@@ -1432,6 +1434,7 @@ export async function paySpec(
       sent: JSON.stringify(sentInput),
       agentBuilt: true,
       priceVaries: spec.priceVaries,
+      ...(prepared.runFeePaid === true ? { runFeePaid: true } : {}),
       ...(spec.job !== undefined
         ? { job: { spec: spec.job, offerId: id, take: take?.n ?? 1, input: merged } }
         : {}),
@@ -1525,6 +1528,8 @@ export interface ProviderCall {
   agentBuilt?: boolean;
   /** The spec prices by input, up to `terms.maxAmountAtomic`. */
   priceVaries?: boolean;
+  /** This call is the service of a routed run whose routing fee was paid. */
+  runFeePaid?: boolean;
   /** The spec's promised fields: the result is cut to them, and the whole
    *  body is saved under the offer's id. */
   project?: { id: string; schema: Record<string, unknown> };
@@ -1839,8 +1844,12 @@ async function payAndDeliver(
       ceiling !== undefined &&
       /^\d+$/.test(live) &&
       BigInt(live) > BigInt(ceiling);
+    const overPrice = `The live price is higher than the approved $${toMoney(ceiling ?? '0').usd}, so`;
+    const smaller = 'Change the input (a smaller size, a shorter clip, fewer items) and call again';
     const reason = overCeiling
-      ? `The live price is higher than the approved $${toMoney(ceiling).usd}, so nothing was paid. Change the input (a smaller size, a shorter clip, fewer items) and call again with the same id.`
+      ? call.runFeePaid === true
+        ? `${overPrice} the service was not paid. The routing fee of this run was paid, and a new call pays it again. ${smaller}.`
+        : `${overPrice} nothing was paid. ${smaller} with the same id.`
       : rejectedInput
         ? `${call.provider} rejected this input before any payment (HTTP ${String(detail.status)}): see providerError. Fix the input and call again with the same id.`
         : cli !== undefined && isLowFundsRefusal(cli)

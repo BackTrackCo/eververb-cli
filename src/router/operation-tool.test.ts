@@ -612,6 +612,16 @@ describe('every call is a new run', () => {
     expect(stub.feePayments).toBe(1);
     expect(stub.calls.some((c) => c.url === SERVICE_B)).toBe(false);
   });
+
+  it('does not say that nothing was paid when the fee of the run was', async () => {
+    const lead = serviceSpec(SERVICE_A, PAYEE_A, 'service-a', { priceVaries: true });
+    const stub = new Stub({ lead }, [{ ...A, live: '9000' }]);
+    const result = await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
+    expect(result.envelope).toMatchObject({ receipt: { routingFee: { paid: true } } });
+    expect(result.envelope.reason).toBe(
+      'The live price is higher than the approved $0.0055, so the service was not paid. The routing fee of this run was paid, and a new call pays it again. Change the input (a smaller size, a shorter clip, fewer items) and call again.',
+    );
+  });
 });
 
 describe('one quote for both payments', () => {
