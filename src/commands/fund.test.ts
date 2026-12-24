@@ -725,7 +725,11 @@ function pageLink(exp: number): string {
 }
 
 /** The link route mints `links` in turn; the status route answers from `statuses`. */
-function fundServer(links: string[], statuses: [number, unknown][] = [[404, {}]]) {
+function fundServer(
+  links: string[],
+  statuses: [number, unknown][] = [[404, {}]],
+  shareUrl?: string,
+) {
   const mints: Captured[] = [];
   let statusCalls = 0;
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -737,7 +741,7 @@ function fundServer(links: string[], statuses: [number, unknown][] = [[404, {}]]
         body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
       });
       const link = links[Math.min(mints.length - 1, links.length - 1)]!;
-      return new Response(JSON.stringify({ url: link }), { status: 200 });
+      return new Response(JSON.stringify({ url: link, shareUrl }), { status: 200 });
     }
     const [status, body] = statuses[Math.min(statusCalls, statuses.length - 1)]!;
     statusCalls++;
@@ -913,40 +917,37 @@ describe('runFund: the link, its context and its status', () => {
     expect(after.mints).toHaveLength(1);
   });
 
-  // A person may open a link, and pay, any time before it expires.
+  // A person may pay any time before the link expires, or close the tab halfway.
   it.each([
-    ['late in the link’s life', 50, 0],
-    ['just after it expired', 64, 0],
-    ['long after it expired', 66, 1],
-  ])('looks for a payment on its way %s', async (_, minutesLater, newLinks) => {
+    ['waits on', 'started late in the link’s life', 50, 55, 0],
+    ['waits on', 'started just before the link expired', 58, 70, 0],
+    ['waits on', 'reported 14 minutes ago', 3, 17, 0],
+    ['no longer waits on', 'reported 16 minutes ago', 3, 19, 1],
+  ])('%s a payment %s, on a short link', async (_verb, _when, paidAt, rerunAt, newLinks) => {
     const { provider } = fakeProvider();
     mockedBalance.mockResolvedValue(0n);
-    const start = 1_000_000;
-    await fund(makeCtx(), {
-      provider,
-      fetchImpl: fundServer([pageLink(start + 60 * 60_000)]).fetchImpl,
-      wait: false,
-      open: false,
-      now: () => start,
-    });
-    const again = fundServer(
-      [pageLink(start + 200 * 60_000)],
-      [[200, { state: 'paying', updatedAt: 'x' }]],
-    );
-    await fund(makeCtx(), {
-      provider,
-      fetchImpl: again.fetchImpl,
-      wait: false,
-      open: false,
-      now: () => start + minutesLater * 60_000,
-    });
+    const start = 1_800_000_000_000;
+    const at = (minutes: number) => start + minutes * 60_000;
+    const run = (server: ReturnType<typeof fundServer>, minutes: number) =>
+      fund(makeCtx(), {
+        provider,
+        fetchImpl: server.fetchImpl,
+        wait: false,
+        open: false,
+        now: () => at(minutes),
+      });
+    const shareUrl = `${EXPECTED_FUND_ORIGIN}/fund?l=0123456789abcdef0123456789abcdef&amount=5`;
+    await run(fundServer([pageLink(at(60))], undefined, shareUrl), 0);
+    const updatedAt = new Date(at(paidAt)).toISOString();
+    const again = fundServer([pageLink(at(200))], [[200, { state: 'paying', updatedAt }]]);
+    await run(again, rerunAt);
     expect(again.mints).toHaveLength(newLinks);
   });
 
   it.each([10, 60])('says how long a %i-minute link lasts', async (minutes) => {
     const { provider } = fakeProvider();
     const start = 1_000_000;
-    await fund(makeCtx(), {
+    const res = await fund(makeCtx(), {
       provider,
       fetchImpl: fundServer([pageLink(start + minutes * 60_000)]).fetchImpl,
       wait: false,
@@ -954,6 +955,9 @@ describe('runFund: the link, its context and its status', () => {
       now: () => start + 900,
     });
     expect(stderr.join('')).toContain(`The link expires in about ${minutes} minutes.`);
+    expect(res.data).toMatchObject({
+      expiresAt: new Date(start + minutes * 60_000).toISOString(),
+    });
   });
 
   it('offers a fresh link with r when one expires with nothing paid at a terminal', async () => {

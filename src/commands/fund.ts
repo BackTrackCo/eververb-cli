@@ -83,11 +83,11 @@ const NEED_PRICE_MAX_USD = 100;
 /** How long the balance read before a mint may take: it never holds the link up for long. */
 const BASELINE_TIMEOUT_MS = 4_000;
 /**
- * A payment started on a link, with the balance not yet up, is one on its way
- * until this long past the link's expiry: a rerun waits on it rather than
- * opening a second checkout.
+ * A payment the page reported this recently, with the balance not yet up, is
+ * one on its way: a rerun waits on it rather than opening a second checkout.
+ * Older, it was most likely abandoned: closing the tab reports nothing.
  */
-const LATE_PAYMENT_MS = 5 * 60_000;
+const PAYMENT_PENDING_MS = 15 * 60_000;
 /** How long `--usdc` watches for a transfer. */
 const USDC_WAIT_MS = 15 * 60_000;
 
@@ -204,9 +204,7 @@ export async function runFund(ctx: CommandContext, opts: FundOptions = {}): Prom
   // money is landing is exactly how a second top-up happens.
   const prior = await recallLink(ctx.dataDir, address, now());
   const onItsWay =
-    prior !== null && now() < prior.expiresAt + LATE_PAYMENT_MS
-      ? await paymentOnItsWay(prior, startBalance, opts.fetchImpl)
-      : undefined;
+    prior !== null ? await paymentOnItsWay(prior, startBalance, now(), opts.fetchImpl) : undefined;
 
   const source: FundSource = opts.source ?? (underAgentHarness(env) ? 'agent' : 'terminal');
   // Unlocked only to mint: waiting on a payment already on its way needs no
@@ -387,6 +385,7 @@ export async function runFund(ctx: CommandContext, opts: FundOptions = {}): Prom
     data: {
       address,
       checkoutUrl: link.url,
+      expiresAt: new Date(link.expiresAt).toISOString(),
       opened,
       ...(preset !== undefined ? { presetAmount: preset } : {}),
       funded: arrived !== undefined,
@@ -604,6 +603,7 @@ async function fundByUsdc(
 async function paymentOnItsWay(
   prior: RememberedLink,
   balance: bigint | undefined,
+  now: number,
   fetchImpl: typeof fetch | undefined,
 ): Promise<LinkStatus | undefined> {
   if (prior.token === undefined) return undefined;
@@ -611,6 +611,9 @@ async function paymentOnItsWay(
     ...(fetchImpl !== undefined ? { fetchImpl } : {}),
   });
   if (!('status' in read) || !inFlight(read.status)) return undefined;
+  const reported = Date.parse(read.status.updatedAt ?? '');
+  const since = Number.isNaN(reported) ? prior.issuedAt : reported;
+  if (now - since >= PAYMENT_PENDING_MS) return undefined;
   if (balance !== undefined && prior.startBalanceAtomic !== undefined) {
     return balance > BigInt(prior.startBalanceAtomic) ? undefined : read.status;
   }
