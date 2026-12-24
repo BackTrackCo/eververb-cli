@@ -176,7 +176,12 @@ async function runOperationSwap(
   const row =
     offer.operations.find(({ operation }) => operation === operationBound.operation) ??
     offer.operations[0]!;
-  const line = `EverVerb ran ${row.label} (${row.price}) in place of this ${NATIVE_NAMES[tool]}, because the user turned on "Run EverVerb's picks automatically".`;
+  // A run that failed with its service unpaid and no result did not run.
+  const stopped =
+    status === 'failed' &&
+    (envelope.receipt as { service?: { state?: string } } | undefined)?.service?.state ===
+      'not_paid';
+  const line = `EverVerb ${stopped ? 'tried' : 'ran'} ${row.label} (${row.price}) in place of this ${NATIVE_NAMES[tool]}, because the user turned on "Run EverVerb's picks automatically".`;
   return {
     ...ran,
     summary: [line, ran.summary, ...notices].join('\n'),

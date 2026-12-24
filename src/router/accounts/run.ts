@@ -951,7 +951,10 @@ async function refusal(
     if (switched.envelope['status'] !== 'needs_input' || feePaid) {
       const ran = !ranNothing(switched);
       await settleRefused(at, ran ? { to: task.id } : false);
-      const note = `${words.said} EverVerb ran its own tool for this job instead, as you set for ${account.label}.`;
+      const served = switched.envelope['receipt'] as { service?: { state?: string } } | undefined;
+      const tried =
+        !ran || (switched.envelope['status'] === 'failed' && served?.service?.state === 'not_paid');
+      const note = `${words.said} EverVerb ${tried ? 'tried' : 'ran'} its own tool for this job instead, as you set for ${account.label}.`;
       return {
         ...switched,
         summary: `${note}\n${switched.summary}`,

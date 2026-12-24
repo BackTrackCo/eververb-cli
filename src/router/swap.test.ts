@@ -509,6 +509,22 @@ describe('the swap of a bound operation input', () => {
     expect(net.provider).toEqual([]);
   });
 
+  it('does not say it ran a pick that stopped before its service', async () => {
+    const net = taskNetwork({
+      type: 'object',
+      properties: { query: { $ref: 'https://schemas.example.test/q.json' } },
+      required: ['query'],
+    });
+    const { hook, request } = depsFor(net.fetchImpl);
+    const ran = await runSwap(event(), hook, request);
+    expect(ran.envelope).toMatchObject({ status: 'failed', via: 'swap' });
+    expect(net.provider).toEqual([]);
+    expect(ran.summary).not.toContain('EverVerb ran Web search');
+    expect(ran.summary).toContain(
+      'EverVerb tried Web search ($0.0077) in place of this web search',
+    );
+  });
+
   it('hands back a run whose fee may have left without saying nothing was sent', async () => {
     const net = taskNetwork();
     const { hook, request } = depsFor(net.fetchImpl);
