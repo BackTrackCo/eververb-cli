@@ -961,7 +961,7 @@ describe('when the account refuses', () => {
       envelope: {
         status: 'needs_input',
         reason: 'The service now takes these fields: query, region.',
-        cost: ['routing fee 0.003 USD'],
+        cost: ['curation fee 0.003 USD'],
         receipt: { routingFee: { paid: true } },
       },
     };
@@ -975,7 +975,7 @@ describe('when the account refuses', () => {
     expect(runOperation).toHaveBeenCalledTimes(1);
     expect(result.envelope).toMatchObject({
       status: 'needs_input',
-      cost: ['routing fee 0.003 USD'],
+      cost: ['curation fee 0.003 USD'],
       receipt: { routingFee: { paid: true } },
     });
     expect(result.summary).toContain('now takes these fields: query, region');

@@ -1674,7 +1674,7 @@ it('hands back a worker that never started as not started, with the free native 
       status: 'not_started',
       stopReason: { kind: 'not_started', reason: 'startup_timeout' },
       nextStep:
-        'No worker started: Claude Code did not start within its start-up window. Keep it native: send the original Agent call again unchanged; that repeat costs no second routing fee.',
+        'No worker started: Claude Code did not start within its start-up window. Keep it native: send the original Agent call again unchanged; that repeat costs no second curation fee.',
     });
   } finally {
     await f.close();
@@ -1713,7 +1713,7 @@ it('promises no free native repeat when a continuation never started', async () 
     );
     const stopped = await f.call({ offer_id: held.offer_id });
     expect(stopped.status).toBe('not_started');
-    expect(stopped.nextStep).not.toContain('no second routing fee');
+    expect(stopped.nextStep).not.toContain('no second curation fee');
     expect(stopped.nextStep).toContain('This owned conversation is fenced');
     // The repeat it must not promise: the continuation is refused, never run again.
     expect((await f.heldCapture(first.worker_handle, 'repeat-call')).action).toBe('refused');

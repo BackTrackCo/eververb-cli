@@ -109,7 +109,7 @@ function expectPersonFix(fix: string | undefined): void {
 describe('routingFeeRow', () => {
   it('shows the sample fee it checked, with or without credit', () => {
     const ok = {
-      name: 'routing fee',
+      name: 'curation fee',
       status: 'ok',
       required: false,
       detail: expect.stringContaining('$0.003'),
@@ -126,7 +126,7 @@ describe('routingFeeRow', () => {
   it('says it could not check a balance it could not read, never ok, with no fix', () => {
     const row = routingFeeRow({ canPayRouting: routing(READY, { balanceAtomic: null }) }, 'h');
     expect(row).toEqual({
-      name: 'routing fee',
+      name: 'curation fee',
       status: 'warn',
       required: false,
       checked: false,
@@ -150,8 +150,8 @@ describe('routingFeeRow', () => {
     [
       'limit_below_deposit',
       routing(READY, { depositRefusal: 'limit_below_deposit' }),
-      'the per-call spend limit cannot cover the routing fee or its deposit',
-      'Choose an amount that covers the routing fee or its deposit with `eververb config set maxAutoSpend <usd>`.',
+      'the per-call spend limit cannot cover the curation fee or its deposit',
+      'Choose an amount that covers the curation fee or its deposit with `eververb config set maxAutoSpend <usd>`.',
     ],
     [
       'budget_reached',
@@ -167,7 +167,7 @@ describe('routingFeeRow', () => {
     ],
   ])('names %s in today’s words and fix', (_why, verdict, detail, fix) => {
     expect(routingFeeRow({ canPayRouting: verdict }, 'tenjin.sh')).toEqual({
-      name: 'routing fee',
+      name: 'curation fee',
       status: 'warn',
       required: false,
       detail,
@@ -519,7 +519,7 @@ describe('doctorLines', () => {
     const lines = doctorLines([
       { name: 'node', status: 'ok', required: true, detail: 'v24', fix: 'unused' },
       {
-        name: 'routing fee',
+        name: 'curation fee',
         status: 'warn',
         required: false,
         detail: 'the wallet is low',
@@ -539,7 +539,7 @@ describe('doctorLines', () => {
       'Claude Code session: not verified.',
       '',
       'ok    node: v24',
-      'warn  routing fee: the wallet is low',
+      'warn  curation fee: the wallet is low',
       '      fix: Fund it.',
       `warn  claude session: ${NO_SESSION_CHECKED}`,
       '3 checks, 1 to act on, 1 not checked.',
@@ -572,7 +572,7 @@ describe('doctorLines', () => {
     const checks: RouterCheck[] = [
       { name: 'plugin', status: 'ok', required: true, detail: 'registered' },
       { name: 'routing', status: 'ok', required: false, detail: 'on' },
-      { name: 'routing fee', status: 'ok', required: false, detail: 'funded' },
+      { name: 'curation fee', status: 'ok', required: false, detail: 'funded' },
       { name: 'router', status: 'ok', required: true, detail: 'reachable' },
       {
         name: 'claude session',
@@ -654,7 +654,7 @@ describe('runRouterDoctor, with its seams injected', () => {
         }),
     });
     expect(by['router']?.status).toBe('ok');
-    expect(by['routing fee']).toMatchObject({
+    expect(by['curation fee']).toMatchObject({
       status: 'warn',
       detail: expect.stringContaining('$0.30'),
     });
@@ -674,8 +674,8 @@ describe('runRouterDoctor, with its seams injected', () => {
       'Claude Code session: not verified.',
     ]);
     const act = checks.filter((c) => c.status !== 'ok' && c.checked !== false);
-    expect(act.map((c) => c.name)).toEqual(['routing fee']);
-    expect(by['routing fee']).toMatchObject({
+    expect(act.map((c) => c.name)).toEqual(['curation fee']);
+    expect(by['curation fee']).toMatchObject({
       detail: 'balance too low for a $0.003 fee',
       fix: 'Add funds with `eververb fund 5`.',
     });
@@ -734,7 +734,7 @@ describe('runRouterDoctor, with its seams injected', () => {
     });
     expect(out).not.toBeInstanceOf(Error);
     expect(by['wallet']).toMatchObject({ status: 'warn', checked: false });
-    expect(by['routing fee']).toMatchObject({ status: 'warn', checked: false });
+    expect(by['curation fee']).toMatchObject({ status: 'warn', checked: false });
   });
 
   it('does not throw for a wallet that cannot be unlocked', async () => {

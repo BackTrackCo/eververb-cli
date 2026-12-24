@@ -83,7 +83,7 @@ describe('usage', () => {
       "  Oct 22   EverVerb's tools      1    $0.01",
       `  ${'─'.repeat(45)}`,
       '  Total                               $0.02  from your EverVerb balance',
-      "Routing fees aren't in this history. For longer: eververb usage --since 30d",
+      "Curation fees aren't in this history. For longer: eververb usage --since 30d",
     ]);
     expect(result.data).toMatchObject({
       totals: { balanceCalls: 3, accountCalls: 2 },

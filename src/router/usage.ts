@@ -217,7 +217,7 @@ function usageTable(
     paint(
       ctx.io,
       'dim',
-      `Routing fees aren't in this history.${now - from < 30 * DAY_MS ? ' For longer: eververb usage --since 30d' : ''}`,
+      `Curation fees aren't in this history.${now - from < 30 * DAY_MS ? ' For longer: eververb usage --since 30d' : ''}`,
     ),
   ];
 }

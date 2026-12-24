@@ -154,7 +154,7 @@ async function runOperationSwap(
     const receipt = envelope.receipt as { routingFee?: { paid?: unknown } } | undefined;
     if (receipt?.routingFee?.paid === true) {
       const back = handBack(
-        `it stopped before the service was paid (${String(envelope.reason ?? status)}). EverVerb's routing fee for it was paid`,
+        `it stopped before the service was paid (${String(envelope.reason ?? status)}). EverVerb's curation fee for it was paid`,
       );
       return {
         ...back,

@@ -209,7 +209,7 @@ describe('eververb install', () => {
     try {
       const { out, checks } = await doctorChecks();
       expect(out).toBeInstanceOf(CliError);
-      expect(checks.find((c) => c.name === 'routing fee')?.detail).toBe(
+      expect(checks.find((c) => c.name === 'curation fee')?.detail).toBe(
         'not checked, because the base URL is not a URL',
       );
       expect(checks.find((c) => c.name === 'router')?.detail).toBe(
@@ -707,7 +707,7 @@ describe('the doctor this release registers', () => {
       'mcp server',
       'spend',
       'experimental',
-      'routing fee',
+      'curation fee',
       'wallet',
       'claude session',
       'router',

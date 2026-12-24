@@ -237,8 +237,8 @@ const UNPAID: Record<string, { reason: string; fix: string }> = {
   // these never point at checkout. They say the balance is not the cause and
   // name the setting that is.
   limit_below_deposit: {
-    reason: 'the per-call spend limit cannot cover the routing fee or its deposit',
-    fix: 'Your balance is fine; this is the per-call limit. Choose an amount that covers the routing fee or its deposit with `eververb config set maxAutoSpend <usd>`.',
+    reason: 'the per-call spend limit cannot cover the curation fee or its deposit',
+    fix: 'Your balance is fine; this is the per-call limit. Choose an amount that covers the curation fee or its deposit with `eververb config set maxAutoSpend <usd>`.',
   },
   budget_reached: {
     reason: "today's spend limit is used up",
@@ -295,7 +295,7 @@ export function depositSentence(amountAtomic: bigint): string {
  * and doctor results keep `unpaid().fix`).
  */
 export const WALLET_LOW_SENTENCE =
-  'Your balance was too low for this routing fee. Free routing still works.';
+  'Your balance was too low for this curation fee. Free routing still works.';
 
 /**
  * The one line the user sees, once per session and reason, when a call was not
@@ -328,7 +328,7 @@ export function unpaidSentence(
     why === FEE_ABOVE_CEILING && quotedAtomic !== undefined
       ? `the router quoted $${usd(quotedAtomic)} a call, more than this install agreed to pay`
       : u.reason;
-  return `EverVerb could not pay the routing fee (${reason}). Free routing still works. ${fix}`;
+  return `EverVerb could not pay the curation fee (${reason}). Free routing still works. ${fix}`;
 }
 
 const ADDRESS_RE = /^0x[0-9a-f]{40}$/;

@@ -127,7 +127,7 @@ describe('unpaidSentence', () => {
 
   it('explains automatic unfunded routing without reopening checkout, while doctor retains its fix', () => {
     expect(unpaidSentence('wallet_low', 'agent')).toContain(
-      'balance was too low for this routing fee',
+      'balance was too low for this curation fee',
     );
     // Answers that need no payment still come, so it never says routing stopped.
     expect(unpaidSentence('wallet_low')).not.toContain('not routing calls');
@@ -158,20 +158,20 @@ describe('unpaidSentence', () => {
   // amount: only a quote above the ceiling is named, with the price the payer read.
   const EXPECTED: Record<string, string> = {
     no_wallet:
-      'EverVerb could not pay the routing fee (this machine has no wallet). Free routing still works. Run `eververb doctor`.',
-    wallet_low: 'Your balance was too low for this routing fee. Free routing still works.',
+      'EverVerb could not pay the curation fee (this machine has no wallet). Free routing still works. Run `eververb doctor`.',
+    wallet_low: 'Your balance was too low for this curation fee. Free routing still works.',
     no_payer:
-      'EverVerb could not pay the routing fee (the router charges it, and this session cannot pay it). Free routing still works. Run `eververb doctor`.',
+      'EverVerb could not pay the curation fee (the router charges it, and this session cannot pay it). Free routing still works. Run `eververb doctor`.',
     payment_failed:
-      'EverVerb could not pay the routing fee (the routing payment failed). Free routing still works. Run `eververb doctor`.',
+      'EverVerb could not pay the curation fee (the routing payment failed). Free routing still works. Run `eververb doctor`.',
     limit_below_deposit:
-      'EverVerb could not pay the routing fee (the per-call spend limit cannot cover the routing fee or its deposit). Free routing still works. Your balance is fine; this is the per-call limit. Ask your agent to raise it.',
+      'EverVerb could not pay the curation fee (the per-call spend limit cannot cover the curation fee or its deposit). Free routing still works. Your balance is fine; this is the per-call limit. Ask your agent to raise it.',
     budget_reached:
-      "EverVerb could not pay the routing fee (today's spend limit is used up). Free routing still works. Your balance is fine, and adding funds would not help. The limit frees up as the 24 hours pass, or ask your agent to raise it.",
+      "EverVerb could not pay the curation fee (today's spend limit is used up). Free routing still works. Your balance is fine, and adding funds would not help. The limit frees up as the 24 hours pass, or ask your agent to raise it.",
     not_allowlisted:
-      'EverVerb could not pay the routing fee (allowlistCreators does not include the router). Free routing still works. Run `eververb doctor`.',
+      'EverVerb could not pay the curation fee (allowlistCreators does not include the router). Free routing still works. Run `eververb doctor`.',
     fee_above_ceiling:
-      'EverVerb could not pay the routing fee (the router asks more per call than this install agreed to pay). Free routing still works. Your usual tools still work.',
+      'EverVerb could not pay the curation fee (the router asks more per call than this install agreed to pay). Free routing still works. Your usual tools still work.',
   };
 
   it('keeps actionable reasons, with no funding imperative in automatic fallback', () => {
@@ -193,7 +193,7 @@ describe('unpaidSentence', () => {
 
   it('names a repair reason with the clause that keeps the passphrase out of chat', () => {
     expect(unpaidSentence('passphrase_missing')).toBe(
-      `EverVerb could not pay the routing fee (${WALLET_REASONS.passphrase_missing.reason}). Free routing still works. ${WALLET_REASONS.passphrase_missing.fix}`,
+      `EverVerb could not pay the curation fee (${WALLET_REASONS.passphrase_missing.reason}). Free routing still works. ${WALLET_REASONS.passphrase_missing.fix}`,
     );
     expect(unpaidSentence('passphrase_missing')).toContain(REPAIR_CLAUSE);
   });

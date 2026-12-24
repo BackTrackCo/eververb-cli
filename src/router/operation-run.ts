@@ -353,7 +353,7 @@ function showOperation(operation: Operation): RequestToolResult {
     `${operation.label}: ${operation.does}`,
     operation.free
       ? 'Price: free.'
-      : `Price: about ${usd(expected + fee)} a run (${usd(expected)} for the service and ${usd(fee)} for EverVerb's routing fee), at most ${usd(max + fee)}. Reading an operation is free; nothing has been paid.`,
+      : `Price: about ${usd(expected + fee)} a run (${usd(expected)} for the service and ${usd(fee)} for EverVerb's curation fee), at most ${usd(max + fee)}. Reading an operation is free; nothing has been paid.`,
     inputs.length > 0 ? `Inputs:\n${inputs.join('\n')}` : 'Inputs: none.',
   ];
   const call = `request({operation: ${JSON.stringify(operation.id)}, input: {...}})`;
@@ -436,7 +436,7 @@ export function showOffer(offer: TaskOffer, note: string | undefined): RequestTo
 function operationWords(label: string, fee: bigint, expected: bigint, max: bigint): PlanWords {
   return {
     what: `one run of ${label}`,
-    sentence: `One run of ${label} costs about ${usd(fee + expected)} (${usd(expected)} for the service and ${usd(fee)} for EverVerb's routing fee), and at most ${usd(fee + max)}.`,
+    sentence: `One run of ${label} costs about ${usd(fee + expected)} (${usd(expected)} for the service and ${usd(fee)} for EverVerb's curation fee), and at most ${usd(fee + max)}.`,
   };
 }
 
@@ -686,7 +686,7 @@ async function runAnswer(
     return {
       stop: fail(
         'native',
-        `${lasting ?? `EverVerb could not pay the routing fee in time for ${noun} (another routing payment was in progress, the wallet was still unlocking, or its balance could not be read); the next call usually works.`} Nothing was routed and no service was paid.`,
+        `${lasting ?? `EverVerb could not pay the curation fee in time for ${noun} (another routing payment was in progress, the wallet was still unlocking, or its balance could not be read); the next call usually works.`} Nothing was routed and no service was paid.`,
         {
           nextStep:
             lasting !== null
@@ -864,7 +864,7 @@ function receiptOf(
 /** Both payments as the cost lines of a result. */
 function costOf(feePaid: bigint, serviceAtomic: bigint, possibly: boolean): string[] {
   return [
-    `routing fee ${toMoney(feePaid.toString()).usd} USD`,
+    `curation fee ${toMoney(feePaid.toString()).usd} USD`,
     possibly
       ? "service payment possibly sent (up to the run's approved maximum)"
       : `service price ${toMoney(serviceAtomic.toString()).usd} USD`,
@@ -1338,7 +1338,7 @@ export async function runOperationSet(
         admission,
         {
           what: label,
-          sentence: `${label} cost about ${usd(feeTotal + expected)} in all (${usd(expected)} for the services and ${usd(feeTotal)} for EverVerb's routing fees), and at most ${usd(feeTotal + maxes.reduce((a, b) => a + b, 0n))}.`,
+          sentence: `${label} cost about ${usd(feeTotal + expected)} in all (${usd(expected)} for the services and ${usd(feeTotal)} for EverVerb's curation fees), and at most ${usd(feeTotal + maxes.reduce((a, b) => a + b, 0n))}.`,
           payments,
           call: {
             kind: 'operation_set',
@@ -1440,7 +1440,7 @@ export async function runOperationSet(
           routingFee: { amount: usd(feePaid), payee: 'EverVerb', paid: feePaid > 0n },
           services: [],
         },
-        cost: [`routing fees ${toMoney(feePaid.toString()).usd} USD`],
+        cost: [`curation fees ${toMoney(feePaid.toString()).usd} USD`],
       },
     };
   }
@@ -1534,7 +1534,7 @@ export async function runOperationSet(
                 'A member is still running: call request({job}) with its job id for its result. Nothing more is paid.',
             }
           : {}),
-      cost: [`routing fees ${toMoney(feePaid.toString()).usd} USD`],
+      cost: [`curation fees ${toMoney(feePaid.toString()).usd} USD`],
       providerContentUntrusted: true,
     },
   };

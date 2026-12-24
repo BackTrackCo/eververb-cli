@@ -291,7 +291,7 @@ it('names one keep-native path and runs the unchanged repeat natively with no se
   // A message to a running worker has no held offer: the parent applies the policy first.
   expect(instruction).toContain("apply this offer's parentPolicy to its text before you send it");
   expect(instruction).toContain(
-    'To keep it native, send the original Agent call again unchanged; that repeat costs no second routing fee.',
+    'To keep it native, send the original Agent call again unchanged; that repeat costs no second curation fee.',
   );
   // Either choice is one call and no narration: a parent once explained each veto in prose.
   expect(instruction).toContain('as one call with no comment on the choice');
@@ -499,7 +499,7 @@ it('holds an across-day continuation to run or cancel, with nothing to judge, th
       expect.stringContaining('plan authoring and substantive plan review stay native'),
     );
     expect(result).toHaveProperty('instruction', expect.stringContaining('binding restrictions'));
-    expect(said).toContain('no routing fee');
+    expect(said).toContain('no curation fee');
     const selected = await f.model.store.owned(
       'offer_id' in result ? String(result.offer_id) : '',
       'root',
@@ -765,7 +765,7 @@ async function routedFixture() {
 }
 
 it.each(['3000', '8100', '250000'])(
-  'offers a job whose routing fee is %s when the call authorized that much, and records the authorization',
+  'offers a job whose curation fee is %s when the call authorized that much, and records the authorization',
   async (fee) => {
     const f = await routedFixture();
     f.route.mockImplementation(async (input: { jobId: string }) => ({
@@ -786,7 +786,7 @@ it.each([
   // Nothing was signed, so no fee can be charged.
   ['3000', 0n],
 ])(
-  'refuses an offer with the routing fee %s over what the call authorized (%s)',
+  'refuses an offer with the curation fee %s over what the call authorized (%s)',
   async (fee, authorized) => {
     const f = await routedFixture();
     authorize(f.route, authorized);

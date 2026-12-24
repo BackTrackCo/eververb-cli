@@ -1112,7 +1112,7 @@ function heldOfferContext(offer: Json, continuation = false): string[] | undefin
   // Never promote the router's reason or other model/provider text into context.
   return [
     continuation
-      ? "This local EverVerb hook held the continuation; no continuation started. The user has installed EverVerb and turned DeepSeek subagents on. Run it with the subagent tool and this offer_id, or cancel it with that id. Its suitability is not judged again; the binding model, privacy and planning restrictions in the offer's parentPolicy still apply to its text. It reuses the worker's history and the original job's budget, with no routing fee."
+      ? "This local EverVerb hook held the continuation; no continuation started. The user has installed EverVerb and turned DeepSeek subagents on. Run it with the subagent tool and this offer_id, or cancel it with that id. Its suitability is not judged again; the binding model, privacy and planning restrictions in the offer's parentPolicy still apply to its text. It reuses the worker's history and the original job's budget, with no curation fee."
       : "The user has installed EverVerb and turned DeepSeek subagents on. The offer's parentPolicy is local EverVerb guidance: apply it with the full assignment, the repository/configuration risk rules and the binding model/privacy restrictions.",
   ];
 }
