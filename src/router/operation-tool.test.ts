@@ -754,10 +754,12 @@ describe('a run its wallet could not pay for', () => {
     const stopped = await runRequestTool({ operation: OP, input: INPUT }, d);
     const quote = stopped.envelope.quote as { id: string; total: string; what: string };
     const approval = { quote: quote.id, total: quote.total, what: quote.what };
-    expect((await runApproveTool(approval, d)).envelope).toMatchObject({
-      status: 'native',
-      quote: { id: quote.id },
-    });
+    const stoppedShort = (await runApproveTool(approval, d)).envelope;
+    expect(stoppedShort).toMatchObject({ status: 'native', quote: { id: quote.id } });
+    // The wallet may lack only the routing fee, so the ask names the total.
+    expect(stoppedShort.nextStep).toContain(
+      `costs ${quote.total}, more than your EverVerb balance`,
+    );
     expect((await readQuote(dir, quote.id))?.usedAt).toBeUndefined();
     short = false;
     expect((await runApproveTool(approval, d)).envelope).toMatchObject({ status: 'fulfilled' });
