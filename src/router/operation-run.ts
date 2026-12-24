@@ -356,15 +356,14 @@ async function readOperation(
 
 /** `request({operation})`: what the operation takes, returns and costs. Free. */
 function showOperation(operation: Operation): RequestToolResult {
-  const expected = BigInt(operation.price.expectedAtomic);
-  const fee = BigInt(operation.price.feeAtomic);
-  const max = BigInt(operation.price.maxAtomic);
+  const { expected, fee, max } = priceOf(operation, {});
+  const each = operation.price.perItem?.field;
   const inputs = inputLines(operation.input);
   const lines = [
     `${operation.label}: ${operation.does}`,
     operation.free
       ? 'Price: free.'
-      : `Price: about ${usd(expected + fee)} a run (${usd(expected)} for the service and ${usd(fee)} routing fee), up to ${usd(max + fee)}. Reading an operation is free. Nothing has been paid.`,
+      : `Price${each === undefined ? '' : ` for each item in ${each}`}: about ${usd(expected + fee)}${each === undefined ? ' a run' : ''} (${usd(expected)} for the service and ${usd(fee)} routing fee), up to ${usd(max + fee)}. Reading an operation is free. Nothing has been paid.`,
     inputs.length > 0 ? `Inputs:\n${inputs.join('\n')}` : 'Inputs: none.',
   ];
   const call = `request({operation: ${JSON.stringify(operation.id)}, input: {...}})`;
@@ -382,6 +381,7 @@ function showOperation(operation: Operation): RequestToolResult {
         expected: usd(expected),
         routingFee: usd(fee),
         most: usd(max + fee),
+        ...(each !== undefined ? { perItem: each } : {}),
       },
       nextStep: `Call ${call} with the inputs above.`,
       cost: costLines(0n),
@@ -440,6 +440,24 @@ export function showOffer(offer: TaskOffer, note: string | undefined): RequestTo
       ...(note !== undefined ? { note } : {}),
       providerContentUntrusted: true,
     },
+  };
+}
+
+/** What one call costs. For an operation priced per item: one item's price times
+ *  the entries its input lists, and one item's alone where it lists none. */
+function priceOf(
+  operation: Operation,
+  input: Record<string, unknown>,
+): { expected: bigint; fee: bigint; max: bigint; items?: number } {
+  const { expectedAtomic, feeAtomic, maxAtomic, perItem } = operation.price;
+  const list = perItem === undefined ? undefined : input[perItem.field];
+  const items = Array.isArray(list) ? list.length : undefined;
+  const times = BigInt(items ?? 1);
+  return {
+    expected: BigInt(expectedAtomic) * times,
+    fee: BigInt(feeAtomic) * times,
+    max: BigInt(maxAtomic) * times,
+    ...(items !== undefined ? { items } : {}),
   };
 }
 
@@ -532,14 +550,12 @@ export async function runOperation(
   // is not known until the run is served, so both payments meet the policy as
   // payments to the router's host; the provider's own host meets it again, as
   // every provider's does, when its payment is signed.
+  const { expected, fee, max, items } = priceOf(operation, call.input);
   let slots: PlanSlot[];
   if (approved !== undefined) {
     slots = approved;
   } else {
     const creator = new URL(settings.baseUrl).host;
-    const expected = BigInt(operation.price.expectedAtomic);
-    const fee = BigInt(operation.price.feeAtomic);
-    const max = BigInt(operation.price.maxAtomic);
     const payments = [
       { amountAtomic: fee, creator },
       { amountAtomic: max, creator },
@@ -555,7 +571,14 @@ export async function runOperation(
       const stop = await planStop(
         admission,
         {
-          ...operationWords(operation.label, fee, expected, max),
+          ...operationWords(
+            items === undefined
+              ? operation.label
+              : `${operation.label} (${operation.price.perItem?.field}: ${items})`,
+            fee,
+            expected,
+            max,
+          ),
           payments,
           call: {
             kind: 'operation',
@@ -612,6 +635,7 @@ export async function runOperation(
         ...(call.offer !== undefined ? { offer: call.offer } : {}),
         ...(host !== undefined ? { host } : {}),
         ...(call.choice !== undefined ? { choice: call.choice } : {}),
+        ...(items !== undefined ? { items } : {}),
       },
       { ...decisionDeps, ...(route !== undefined ? { route } : {}) },
     );
@@ -775,9 +799,9 @@ async function runAnswer(
   }
   if (served.action === 'no_run') {
     await footer.done('native');
-    // A RUN OVER ITS CAPS was quoted from a read that is now stale: the next
-    // read asks the router for the current price.
-    if (served.code === 'over_caps') {
+    // A RUN OVER ITS CAPS OR COUNT was quoted from a read that is now stale: the
+    // next read asks the router for the current price and limits.
+    if (served.code === 'over_caps' || served.code === 'items_out_of_range') {
       for (const operation of operations) await forgetOperationRead(deps.ctx.dataDir, operation);
     }
     return { stop: noRun(served.code, served.reason, label) };
@@ -800,6 +824,10 @@ function noRun(code: string, reason: string, label: string): RequestToolResult {
     over_caps: {
       status: 'needs_input',
       step: 'Read the operation again with request({operation}) for its current price, then call again.',
+    },
+    items_out_of_range: {
+      status: 'needs_input',
+      step: 'Read the operation again with request({operation}) for its limits and price, then call again.',
     },
     run_id_taken: {
       status: 'needs_input',

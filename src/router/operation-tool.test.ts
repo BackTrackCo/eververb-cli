@@ -1910,3 +1910,153 @@ describe("the router's real answers", () => {
     expect(stub.totalSignatures()).toBe(0);
   });
 });
+
+describe('an operation priced for each item', () => {
+  const READ = JSON.parse(
+    readFileSync(
+      fileURLToPath(new URL('./fixtures/wire-operation-read-per-item.json', import.meta.url)),
+      'utf8',
+    ),
+  ) as { operation: Record<string, unknown> & { id: string } };
+  const ID = READ.operation.id;
+  const domains = (n: number) => Array.from({ length: n }, (_, i) => `company-${i}.example`);
+  function perItem(n: number, live = String(40_000 * n)) {
+    const lead = serviceSpec(
+      SERVICE_A,
+      PAYEE_A,
+      'service-a',
+      {
+        input: {
+          type: 'object',
+          properties: { domains: { type: 'array', items: { type: 'string' } } },
+          required: ['domains'],
+          additionalProperties: false,
+        },
+      },
+      String(40_000 * n),
+      String(44_000 * n),
+    );
+    return new Stub(
+      { lead, runFeeAtomic: String(2000 * n), operationsById: { [ID]: READ.operation } },
+      [{ ...A, live }],
+    );
+  }
+  const limit = (maxAutoSpend: string) =>
+    writeFile(join(dir, 'config.json'), JSON.stringify({ maxAutoSpend, sessionBudget: '5000000' }));
+  const reads = (stub: Stub) =>
+    stub.calls.filter((c) => c.url === `${ROUTER}${ROUTER_PATH}` && c.body?.operation === ID)
+      .length;
+
+  it('shows the price of one item and the list that is counted', async () => {
+    const read = await runRequestTool({ operation: ID }, deps(perItem(1)));
+    expect(read.summary).toContain(
+      'Price for each item in domains: about $0.042 ($0.04 for the service and $0.002 routing fee), up to $0.046. Reading an operation is free. Nothing has been paid.',
+    );
+    expect(read.envelope.price).toEqual({
+      expected: '$0.04',
+      routingFee: '$0.002',
+      most: '$0.046',
+      perItem: 'domains',
+    });
+  });
+
+  it('runs one item with no approval, and sends the count and no domain', async () => {
+    const stub = perItem(1);
+    const ran = await runRequestTool({ operation: ID, input: { domains: domains(1) } }, deps(stub));
+    expect(ran.envelope).toMatchObject({ status: 'fulfilled' });
+    expect(stub.runBodies()[0]).toMatchObject({
+      items: 1,
+      caps: { fee: '2000', service: '44000' },
+    });
+    expect(JSON.stringify(stub.runBodies())).not.toContain('company-0.example');
+  });
+
+  it('asks about ten items at their price, and runs them on a yes', async () => {
+    const stub = perItem(10);
+    const d = deps(stub, { approves: true });
+    const stopped = await runRequestTool({ operation: ID, input: { domains: domains(10) } }, d);
+    expect(stopped.envelope).toMatchObject({ status: 'needs_approval' });
+    expect(stopped.summary).toContain(
+      'One run of Apollo company profile (domains: 10) costs about $0.42 and up to $0.46, the routing fee included.',
+    );
+    expect(stub.paidRouteRequests()).toBe(0);
+    const quote = stopped.envelope.quote as { id: string; total: string; what: string };
+    expect(quote.total).toBe('$0.46');
+    const ran = await runApproveTool({ quote: quote.id, total: quote.total, what: quote.what }, d);
+    expect(ran.envelope).toMatchObject({
+      status: 'fulfilled',
+      receipt: { routingFee: { amount: '$0.02' }, service: { amount: '$0.4' } },
+    });
+    expect(stub.runBodies()).toHaveLength(1);
+    expect(stub.runBodies()[0]).toMatchObject({
+      items: 10,
+      caps: { fee: '20000', service: '440000' },
+    });
+    for (const domain of domains(10)) {
+      expect(JSON.stringify(stub.runBodies())).not.toContain(domain);
+    }
+  });
+
+  it('runs ten items with no approval under a limit that holds them', async () => {
+    await limit('1000000');
+    const stub = perItem(10);
+    const open = resolveSpendAuthorizer(ctx(), {
+      maxAutoSpendAtomic: 1_000_000n,
+      sessionBudgetAtomic: 5_000_000n,
+      allowlistCreators: [],
+    } as never);
+    const d = deps(stub, { authorizer: open });
+    d.payDeps!.authorizer = open;
+    const ran = await runRequestTool({ operation: ID, input: { domains: domains(10) } }, d);
+    expect(ran.envelope).toMatchObject({ status: 'fulfilled' });
+    expect(stub.runBodies()[0]).toMatchObject({ items: 10 });
+  });
+
+  it.each([
+    ['no domain', { domains: [] }],
+    ['eleven domains', { domains: domains(11) }],
+    ['a repeated domain', { domains: ['a.example', 'a.example'] }],
+    ['a URL', { domains: ['https://a.example/about'] }],
+    ['the old single field', { domain: 'a.example' }],
+  ])('refuses %s with nothing sent to the paid route', async (_, input) => {
+    const stub = perItem(1);
+    const refused = await runRequestTool({ operation: ID, input }, deps(stub));
+    expect(refused.envelope).toMatchObject({ status: 'needs_input' });
+    expect(stub.paidRouteRequests()).toBe(0);
+  });
+
+  it('forgets the kept read when the router refuses the count, with nothing paid', async () => {
+    const stub = perItem(1);
+    stub.answer.noRun = 'items_out_of_range';
+    const d = deps(stub);
+    const stopped = await runRequestTool({ operation: ID, input: { domains: domains(1) } }, d);
+    expect(stopped.envelope).toMatchObject({
+      status: 'needs_input',
+      nextStep:
+        'Read the operation again with request({operation}) for its limits and price, then call again.',
+    });
+    expect(stub.feePayments).toBe(0);
+    expect(stub.totalSignatures()).toBe(0);
+    const before = reads(stub);
+    await runRequestTool({ operation: ID }, d);
+    expect(reads(stub)).toBe(before + 1);
+  });
+
+  it('signs nothing to the service when its live price is over the price of the count', async () => {
+    await limit('1000000');
+    const stub = perItem(10, '500000');
+    const result = await runRequestTool(
+      { operation: ID, input: { domains: domains(10) } },
+      deps(stub),
+    );
+    expect(result.envelope.status).not.toBe('fulfilled');
+    expect(stub.totalSignatures()).toBe(0);
+    expect(stub.feePayments).toBe(1);
+  });
+
+  it('sends no count for an operation with one price', async () => {
+    const stub = new Stub({ lead: SPEC_A() }, [A]);
+    await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
+    expect(stub.runBodies()[0]).not.toHaveProperty('items');
+  });
+});
