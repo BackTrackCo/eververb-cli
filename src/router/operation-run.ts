@@ -18,7 +18,7 @@ import { ROUTING_FEE_PERCENT, unpaidSentence } from './fee';
 import type { TaskOffer } from './decision';
 import { maskDeep } from './paid';
 import { approveStep, planStop, quoteView, type PlanWords } from './plan';
-import type { LookupFooter } from './progress';
+import { SILENT_FOOTER, type LookupFooter } from './progress';
 import { inputLines } from './spec-call';
 import { claimSpecPayment, readKeptSpec, type KeptSpec } from './specs';
 import type { WireSettings } from './settings-wire';
@@ -1122,6 +1122,26 @@ async function attemptService(
   };
 }
 
+/** A set member that threw: nothing is known of its payment. */
+function unknownMember(payTo: string): Attempt {
+  const reason =
+    'A service payment may have left and no result came back. Check `eververb payments` before running this again.';
+  const result = fail('failed', reason);
+  return {
+    result: {
+      ...result,
+      envelope: {
+        ...result.envelope,
+        receipt: receiptOf(0n, payTo, { state: 'possibly_paid', amountAtomic: 0n }),
+      },
+    },
+    maybePaid: true,
+    delivered: false,
+    payTo,
+    paidAtomic: 0n,
+  };
+}
+
 /**
  * A PROVIDER PAYMENT THAT MAY HAVE LEFT: the receipt with both payments, a
  * stop, and where the host asks the person, one quote for a new attempt under
@@ -1510,42 +1530,47 @@ export async function runOperationSet(
       },
     };
   }
-  const results: { key?: string; label: string; result: RequestToolResult; maybePaid: boolean }[] =
-    [];
-  let servicePaid = 0n;
-  for (const [index, { member, tried, slot }] of paired.entries()) {
-    const one: RunDecision = {
-      action: 'run',
-      run,
-      operation: call.operation,
-      expiresAt: served.expiresAt,
-      routingFeeAtomic: '0',
-      spec: member.spec,
-    };
-    const attempt = await attemptService(
-      {
-        answer: one,
-        operation: tried.operation,
-        input: call.input,
-        slot,
-        claim: `${run}~${index}`,
-        feePaid: 0n,
-        setFeePaid: feePaid > 0n,
-        attemptNumber: index + 1,
-        ...(settingsHash !== undefined ? { settingsHash } : {}),
-      },
-      deps,
-      footer,
-      reportDeps,
-    );
-    if (!attempt.maybePaid) servicePaid += attempt.paidAtomic;
-    results.push({
-      ...(member.key !== undefined ? { key: member.key } : {}),
-      label: member.label,
-      result: attempt.result,
-      maybePaid: attempt.maybePaid,
-    });
-  }
+  // THE MEMBERS PAY TOGETHER. The whole set met the limits, or a person's yes, as
+  // one plan before the fee was paid, and each member signs only on its own slot
+  // under its own claim, so running them at once lets nothing more through.
+  const results = await Promise.all(
+    paired.map(async ({ member, tried, slot }, index) => {
+      const one: RunDecision = {
+        action: 'run',
+        run,
+        operation: call.operation,
+        expiresAt: served.expiresAt,
+        routingFeeAtomic: '0',
+        spec: member.spec,
+      };
+      const attempt = await attemptService(
+        {
+          answer: one,
+          operation: tried.operation,
+          input: call.input,
+          slot,
+          claim: `${run}~${index}`,
+          feePaid: 0n,
+          setFeePaid: feePaid > 0n,
+          attemptNumber: index + 1,
+          ...(settingsHash !== undefined ? { settingsHash } : {}),
+        },
+        deps,
+        SILENT_FOOTER,
+        reportDeps,
+        // A MEMBER THAT THREW must not take the others' results with it. What it
+        // signed is unknown, so it reads as a payment that may have left.
+      ).catch((): Attempt => unknownMember(member.spec.payTo));
+      return {
+        ...(member.key !== undefined ? { key: member.key } : {}),
+        label: member.label,
+        result: attempt.result,
+        maybePaid: attempt.maybePaid,
+        paidAtomic: attempt.maybePaid ? 0n : attempt.paidAtomic,
+      };
+    }),
+  );
+  const servicePaid = results.reduce((sum, { paidAtomic }) => sum + paidAtomic, 0n);
   const said = (result: RequestToolResult) => String(result.envelope['status']);
   const done = results.filter(({ result }) => said(result) === 'fulfilled').length;
   const running = results.filter(({ result }) => said(result) === 'running').length;

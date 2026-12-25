@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { testWalletProvider, buildPaymentRequired } from '../lib/read-test-utils';
 import { httpRequest } from '../lib/http';
 import { resolveSpendAuthorizer } from '../lib/wallet';
@@ -19,6 +19,7 @@ import {
   type DecisionRoute,
 } from './decision';
 import { runApproveTool, runRequestTool, type RequestToolDeps } from './tool';
+import * as specs from './specs';
 import { runRequestCommand } from './operation-command';
 import { checkOperationAnswer, requestRefusedOffer } from './operation-request';
 import { storeSpecs } from './specs';
@@ -156,6 +157,8 @@ interface ServiceScript {
   rejects?: number;
   /** The paid leg's reply never arrives. */
   dropsReply?: boolean;
+  /** Awaited before the paid leg is answered. */
+  held?: () => Promise<void>;
   /** The facilitator refuses the payment because the wallet is short. */
   shortOfFunds?: boolean;
   /** The status of the paid answer (a job's submit answers 202). */
@@ -317,6 +320,7 @@ class Stub {
       });
     }
     this.signatures.set(url, (this.signatures.get(url) ?? 0) + 1);
+    await service.held?.();
     if (service.dropsReply === true) throw new TypeError('fetch failed');
     if (service.shortOfFunds === true) {
       return json({ error: 'payment_failed', reason: 'insufficient_funds' }, 402);
@@ -1215,6 +1219,56 @@ describe('a set of runs', () => {
     const receipt = result.envelope.receipt as { services: unknown[] };
     expect(receipt.services[0]).toEqual({ state: 'possibly_paid', payee: PAYEE_A });
     for (const name of NAMES) expect(textOf(result)).not.toContain(name);
+  });
+
+  it('pays the members of a set together, and keeps their order', async () => {
+    let inFlight = 0;
+    let most = 0;
+    let arrived: () => void = () => {};
+    const both = new Promise<void>((resolve) => (arrived = resolve));
+    // Each paid leg waits for the other, a while: paid one at a time, neither sees it.
+    const held = async () => {
+      most = Math.max(most, ++inFlight);
+      if (inFlight === 2) arrived();
+      await Promise.race([both, new Promise((resolve) => setTimeout(resolve, 500))]);
+      inFlight -= 1;
+    };
+    const stub = new Stub({ lead: SPEC_A(), offerExtra: { choices: OPTIONS }, set: SET }, [
+      { ...A, held },
+      { ...B, held },
+    ]);
+    const d = deps(stub);
+    await runRequestTool({ query: 'search X' }, d);
+    const result = await runRequestTool(
+      { operation: OP, id: OFFER_ID, choice: 'all', input: INPUT },
+      d,
+    );
+    expect(most).toBe(2);
+    expect(result.envelope).toMatchObject({ status: 'fulfilled' });
+    expect((result.envelope.results as { key: string }[]).map((m) => m.key)).toEqual(['a', 'b']);
+  });
+
+  it('keeps the other member when one cannot finish at all', async () => {
+    const claim = specs.claimSpecPayment;
+    const spy = vi.spyOn(specs, 'claimSpecPayment').mockImplementation(async (at, id, now) => {
+      if (id.endsWith('~0')) throw new Error('disk gone');
+      return claim(at, id, now);
+    });
+    try {
+      const stub = new Stub({ lead: SPEC_A(), offerExtra: { choices: OPTIONS }, set: SET }, [A, B]);
+      const d = deps(stub);
+      await runRequestTool({ query: 'search X' }, d);
+      const result = await runRequestTool(
+        { operation: OP, id: OFFER_ID, choice: 'all', input: INPUT },
+        d,
+      );
+      expect(result.envelope).toMatchObject({ status: 'partial', possiblyPaid: true });
+      const members = result.envelope.results as { status: string }[];
+      expect(members.map((m) => m.status)).toEqual(['failed', 'fulfilled']);
+      expect(stub.signatures.get(SERVICE_B)).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   /** The offer lists the lead first; the router answers in its own order. */
