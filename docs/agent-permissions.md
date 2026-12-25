@@ -92,6 +92,22 @@ Bash(eververb config prefer:*)
 
 Add your provider's MCP server in your assistant. Its calls use your provider plan. Your assistant calls that server directly: EverVerb takes no part in the call, charges no fee for it and never sees its sign-in, and its cost doesn't count toward your EverVerb limits. Your assistant is told to use a server you added for its jobs, and to ask before it runs a paid EverVerb tool when that server fails. An EverVerb tool you ask for by name still runs.
 
+To add a server, give your assistant your provider's MCP address. `https://mcp.example.com/mcp` below stands for it, and the sign-in line is for a server that asks you to sign in.
+
+In Claude Code:
+
+```sh
+claude mcp add --transport http --scope user my-provider https://mcp.example.com/mcp
+claude mcp login my-provider
+```
+
+In Codex:
+
+```sh
+codex mcp add my-provider --url https://mcp.example.com/mcp
+codex mcp login my-provider
+```
+
 ## Reading your balance and spend
 
 `eververb status` and `eververb usage` only read: your balance from the chain, this machine's files and your settings. These rules let your assistant read them without a prompt each time:

@@ -373,36 +373,22 @@ describe('the personal settings', () => {
     });
   });
 
-  /** An older version saved connected accounts in `router.sources` and rules
-   *  that named them. Neither may reach the router, nor make the person's
-   *  other rules unreadable. */
-  it('leaves out accounts an older version connected, and keeps every other rule', () => {
+  it('ignores the accounts an older version saved in `router.sources`, and refuses a preference for one', () => {
     const sources = [{ id: 'apify', label: 'Apify', mcpUrl: 'https://mcp.apify.com' }];
     const account = { kind: 'source', id: 'apify' };
-    const onlyAccounts = personalSettings({
-      sources,
-      policy: { version: 1, prefer: [{ scope: { kind: 'global' }, targets: [account] }] },
+    const block = [{ kind: 'source', id: 'tenjin' }];
+    const clean = personalSettings({ sources, policy: { version: 1, block, prefer: [rule] } });
+    expect(clean.wire).toMatchObject({ status: 'ok', settings: { sources: ['tenjin'] } });
+    const task = { version: 1, prefer: [{ scope: rule.scope, targets: [account] }] };
+    expect(personalSettings({ sources, policy: task }).wire).toEqual({
+      status: 'invalid',
+      problem: 'router.policy.prefer.0.targets.0: a preference names providers or services',
     });
-    expect(onlyAccounts.wire).toEqual({
-      status: 'ok',
-      hasRules: false,
-      settings: { version: 1, policy: {}, sources: ['tenjin'], hash: DEFAULT_HASH },
+    const every = { version: 1, prefer: [{ scope: { kind: 'global' }, targets: [account] }] };
+    expect(personalSettings({ sources, policy: every }).wire).toEqual({
+      status: 'invalid',
+      problem: 'router.policy.prefer.0.scope.kind: a preference is for one task or category',
     });
-    const block = [
-      { kind: 'provider', id: 'firecrawl' },
-      { kind: 'source', id: 'tenjin' },
-    ];
-    const mixed = personalSettings({
-      sources,
-      policy: {
-        version: 1,
-        block: [...block, account],
-        prefer: [rule, { scope: { kind: 'category', id: 'images' }, targets: [account] }],
-      },
-    });
-    const clean = personalSettings({ policy: { version: 1, block, prefer: [rule] } });
-    expect(mixed.policy).toEqual(clean.policy);
-    expect(mixed.wire).toEqual(clean.wire);
   });
 
   it('sends automatic use only when it is on, and hashes it with the rules', () => {

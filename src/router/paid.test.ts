@@ -11,6 +11,7 @@ import {
   mediaUrlsIn,
   pinnedLookup,
   RECHECK_MS,
+  readPaidRecords,
   reconcilePayments,
   recordedSent,
   saveMedia,
@@ -111,6 +112,14 @@ describe("whether this wallet paid a seller's host", () => {
   ])('counts $name: $expected', async ({ over, expected }) => {
     await appendPaidRecord(dir, row(over));
     expect(await walletPaidHost(dir, 'x402.monid.ai', WALLET)).toBe(expected);
+  });
+
+  // An older version wrote these for calls on the user's own provider account.
+  it('skips an account row, which never counts as paid', async () => {
+    const account = 'account' as PaidRecord['settlement'];
+    await appendPaidRecord(dir, row({ settlement: account, payer: WALLET }));
+    expect(await readPaidRecords(dir)).toEqual([]);
+    expect(await walletPaidHost(dir, 'x402.monid.ai', WALLET)).toBe('unpaid');
   });
 });
 

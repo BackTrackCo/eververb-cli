@@ -2130,7 +2130,7 @@ async function routerFor(cwd: string | undefined, deps: HookDeps): Promise<Route
     // turn is routed without them. `eververb config` shows the problem.
     if (settings.wire.status === 'invalid') {
       warn(
-        `eververb hook: your EverVerb settings can't be read (${settings.wire.problem}), so nothing is routed`,
+        `eververb hook: your EverVerb settings can't be read (${settings.wire.problem}), so nothing is routed; \`eververb config reset --all\` clears the saved rules`,
       );
       return null;
     }

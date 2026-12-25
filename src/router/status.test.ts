@@ -176,13 +176,9 @@ describe('status, settings', () => {
     await writeFile(join(dir, 'config.json'), JSON.stringify({ router }));
   }
 
-  it('says the settings in a few words, and nothing of an account an older version connected', async () => {
+  it('says the settings in a few words, and ignores the accounts an older version saved', async () => {
     await save({
-      policy: {
-        version: 1,
-        block: [{ kind: 'provider', id: 'exa' }],
-        prefer: [{ scope: { kind: 'global' }, targets: [{ kind: 'source', id: 'apify' }] }],
-      },
+      policy: { version: 1, block: [{ kind: 'provider', id: 'exa' }] },
       sources: [{ id: 'apify', label: 'Apify', mcpUrl: 'https://mcp.apify.com', signIn: 'oauth' }],
     });
     await writeFile(
@@ -196,6 +192,21 @@ describe('status, settings', () => {
       settings: { phrases: ['never offer Exa unless asked'] },
     });
     expect(result.data).not.toHaveProperty('accounts');
+  });
+
+  it('says the settings cannot be read while a preference names an account', async () => {
+    await save({
+      policy: {
+        version: 1,
+        prefer: [{ scope: { kind: 'global' }, targets: [{ kind: 'source', id: 'apify' }] }],
+      },
+    });
+    expect(lines(await status(5_000_000n))).toEqual(
+      expect.arrayContaining([
+        "Settings can't be read",
+        "! Your settings can't be read, so EverVerb won't route: eververb config shows why",
+      ]),
+    );
   });
 
   it('says when EverVerb is paused, and the command that turns it back on', async () => {

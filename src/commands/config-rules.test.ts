@@ -126,32 +126,15 @@ describe('eververb config prefer', () => {
     expect(String(data(result).explanation)).not.toMatch(/x402|USDC|wallet|Jev/);
   });
 
-  it('saves a category preference beside a task one, and drops an account an older version saved', async () => {
-    const mine = {
-      scope: { kind: 'task', id: 'web research' },
-      targets: [{ kind: 'provider', id: 'exa' }],
-    };
-    await writeFile(
-      join(dir, 'config.json'),
-      JSON.stringify({
-        router: {
-          policy: {
-            version: 1,
-            prefer: [
-              mine,
-              { scope: { kind: 'global' }, targets: [{ kind: 'source', id: 'apify' }] },
-            ],
-          },
-        },
-      }),
-    );
+  it('saves a category preference beside a task one', async () => {
+    await runConfigPrefer({ task: ['web research'], provider: ['exa'] }, ctx(), online());
     const result = await runConfigPrefer(
       { category: ['images'], provider: ['exa'] },
       ctx(),
       online(),
     );
     expect(((await saved()).policy as { prefer: unknown[] }).prefer).toEqual([
-      mine,
+      { scope: { kind: 'task', id: 'web research' }, targets: [{ kind: 'provider', id: 'exa' }] },
       { scope: { kind: 'category', id: 'images' }, targets: [{ kind: 'provider', id: 'exa' }] },
     ]);
     expect(data(result).changed).toBe(true);

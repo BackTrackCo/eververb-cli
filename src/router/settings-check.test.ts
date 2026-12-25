@@ -179,8 +179,19 @@ describe('the check before every call', () => {
     expect(calls).toEqual([]);
   });
 
-  it('asks nothing and runs nothing while the rules cannot be read', async () => {
-    await save({ policy: { version: 9 } });
+  it.each([
+    ['are of another version', { version: 9 }],
+    [
+      'name an account an older version connected',
+      {
+        version: 1,
+        prefer: [
+          { scope: { kind: 'category', id: 'images' }, targets: [{ kind: 'source', id: 'fal' }] },
+        ],
+      },
+    ],
+  ])('asks nothing and runs nothing while the rules %s', async (_name, policy) => {
+    await save({ policy });
     const { fetchImpl, calls } = net([]);
     const query = await runRequestTool({ query: 'BTC price' }, deps(fetchImpl));
     expect(query.envelope).toMatchObject({

@@ -143,9 +143,9 @@ Examples:
       });
     });
 
-  leaf(SETUP, 'usage', 'what lookups cost, by day and by who ran them')
+  leaf(SETUP, 'usage', 'what lookups cost, by day')
     .description(
-      "Totals from this machine's own record, by day: EverVerb's tools, paid from your EverVerb balance, and any calls an older version ran on an account you had connected, billed to that account's own plan. Those that may have charged it show as may have charged and aren't counted as billed. --since takes 24h, 7d (the default), 30d or a date. Amounts are rounded to the cent; --json has them exact. Routing fees aren't in it: `eververb status` shows today's.",
+      "Totals from this machine's own record, by day, of what your EverVerb balance paid. --since takes 24h, 7d (the default), 30d or a date. Amounts are rounded to the cent; --json has them exact. Routing fees aren't in it: `eververb status` shows today's.",
     )
     .option('--since <window>', 'how far back: 24h, 7d, 30d or a date such as 2026-10-01')
     .action(async function (this: Command) {
@@ -157,7 +157,7 @@ Examples:
     });
 
   const payments = leaf(SETUP, 'payments', 'the paid lookups this machine made').description(
-    'The local record of paid router lookups and direct `eververb pay` calls, in `~/.tenjin/paid/ledger.jsonl`. A bare `eververb payments` lists the newest: when, who was paid, how much, whether it settled, and the transaction. A call an older version ran on an account you had connected reads `your account`, or `your account · may have charged`.',
+    'The local record of paid router lookups and direct `eververb pay` calls, in `~/.tenjin/paid/ledger.jsonl`. A bare `eververb payments` lists the newest: when, who was paid, how much, whether it settled, and the transaction.',
   );
   payments.action(async function (this: Command) {
     await runCommand('payments', this, async (ctx) => {

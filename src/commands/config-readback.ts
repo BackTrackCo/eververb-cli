@@ -278,8 +278,7 @@ export function describePrefer(
 ): RuleReadback {
   const labels = rule.targets.map((target) => labelOf(target, identities));
   const ordered = labels.length === 1 ? labels[0]! : `${list.format(labels)}, in that order,`;
-  // A preference is always for one task or category (`policyProblems`).
-  const where = rule.scope.kind === 'global' ? 'every job' : labelOf(rule.scope, identities);
+  const where = labelOf(rule.scope, identities);
   const jobs = rule.scope.kind === 'category' ? `${where} jobs` : where;
   const text = `Prefer ${ordered} when EverVerb handles ${jobs}. Other allowed services remain available if ${labels.length === 1 ? labels[0] : 'none of them'} can't meet the request.`;
   const blocked = rule.targets.filter(

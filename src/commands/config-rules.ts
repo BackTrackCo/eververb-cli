@@ -4,6 +4,7 @@ import { paint } from '../lib/output';
 import { readPersonalRouter, type PartialConfig, type SettingScope } from '../lib/config';
 import type { CommandContext, CommandResult } from '../context';
 import {
+  BUILT_IN_SOURCE,
   ONLY_DIMENSIONS,
   POLICY_VERSION,
   ReplacementProvidersSchema,
@@ -784,7 +785,9 @@ export async function runConfigBlock(
 
 /** A blocked target as a reply names it: "Firecrawl", "EverVerb's own tools". */
 function blockName(target: Target, identities: Identities | undefined): string {
-  return target.kind === 'source' ? "EverVerb's own tools" : labelOf(target, identities);
+  return target.kind === 'source' && target.id === BUILT_IN_SOURCE
+    ? "EverVerb's own tools"
+    : labelOf(target, identities);
 }
 
 /** What a block means, in one line: what stops, and that asking by name still works. */
@@ -1133,7 +1136,7 @@ function describeRemoved(
     const [first] = removed;
     if (first !== null && typeof first === 'object' && 'scope' in first) {
       const rule = first as PreferRule;
-      return `your preference for ${rule.scope.kind === 'global' ? 'every job' : labelOf(rule.scope, identities)}`;
+      return `your preference for ${labelOf(rule.scope, identities)}`;
     }
     return `${list.format((removed as Target[]).map((target) => labelOf(target, identities)))} from that preference`;
   }

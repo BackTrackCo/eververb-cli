@@ -8,8 +8,6 @@ Every routing form (hooks, `{query}`, `{tool}`, `{tool, query}` and `{browse}`) 
 
 Before any call runs (ordinary, choice set, count, approved quote, server-built or automatic), the CLI compares that hash with the hash of the rules saved now. A mismatch, or no hash while any rule is saved, refuses before provider HTTP, signing or credentials, with `reasonCode` `settings_changed` or `settings_unconfirmed`. Rules this build cannot read refuse with `settings_unreadable`.
 
-An older version could save connected accounts in `router.sources` and rules that named them. Neither is sent: the key is ignored, and those targets are dropped wherever the rules are read, so the next saved change leaves them out of the file.
-
 Each write merges under the config lock. `--json` output carries the typed ids and the explanation in full sentences.
 
 ## Names

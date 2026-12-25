@@ -23,10 +23,7 @@ import { releaseUnchargedExposure } from '../lib/wallet/spend';
  * against. Nothing here can fail a lookup: every write swallows its own error.
  */
 
-/** `account`: a row from a version that ran calls on a connected account of
- *  the user's. Their plan paid and nothing left the balance, so there is
- *  nothing to settle. Read, never written. */
-export type Settlement = 'settled' | 'unknown' | 'not_charged' | 'account';
+export type Settlement = 'settled' | 'unknown' | 'not_charged';
 
 /** The EIP-3009 authorization that was signed, enough to ask the token later
  *  whether it was used. */
@@ -48,9 +45,7 @@ export interface PaidRecord {
   provider: string;
   /** The service's display name, when its decision or spec carried one. */
   label?: string;
-  /** Who the call ran through: `tenjin` for EverVerb's own tools, or, on
-   *  an `account` row, the id of the account that ran it. Rows from before
-   *  have none and read as `tenjin`. */
+  /** Who the call ran through: `tenjin`, EverVerb's own tools. */
   source?: string;
   /** `swap`: the call answered a native search or fetch in place, which
    *  nobody was asked about separately. */
@@ -83,12 +78,6 @@ export interface PaidRecord {
    * unused; the channel's provable end resolves it ({@link resolveVoucherRow}).
    */
   voucher?: { key: string; channelId: string; maxClaimableAtomic: string };
-  /** `unknown`, on an `account` row alone: a call that may have billed it,
-   *  with no result to show it did: still running, failed after the
-   *  account's job started, or answered with the account's own error. Usage
-   *  and payments say it may have charged, and never count it as billed.
-   *  Absent: the account ran it. */
-  charge?: 'unknown';
 }
 
 export const MAX_SENT_CHARS = 4_096;
@@ -449,7 +438,7 @@ export async function walletPaidHost(
   const from = address.toLowerCase();
   let payerUnknown = false;
   for (const record of await readPaidRecords(dataDir)) {
-    if (record.settlement === 'not_charged' || record.settlement === 'account') continue;
+    if (record.settlement === 'not_charged') continue;
     if (hostOf(record.url) !== host) continue;
     const payer = payerOf(record);
     if (payer === undefined) payerUnknown = true;
@@ -466,10 +455,16 @@ function hostOf(url: string): string | undefined {
   }
 }
 
-/** Every paid record in the ledger, oldest first; a line that is not one is skipped. */
+/**
+ * Every paid record in the ledger, oldest first; a line that is not one is
+ * skipped. So is an `account` row: an older version wrote one for a call on the
+ * user's own provider account, which nothing from this wallet paid.
+ */
 export async function readPaidRecords(dataDir: string): Promise<PaidRecord[]> {
   const raw = await readFile(paidLedgerPath(dataDir), 'utf8').catch(() => '');
-  return parseLedger(raw).flatMap(({ record }) => (record === null ? [] : [record]));
+  return parseLedger(raw).flatMap(({ record }) =>
+    record === null || (record.settlement as string) === 'account' ? [] : [record],
+  );
 }
 
 /** Every line, and the record it holds when it is one; other lines ride along. */

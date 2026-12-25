@@ -83,7 +83,16 @@ export const OnlyRuleSchema = z.strictObject({
 });
 export type OnlyRule = z.infer<typeof OnlyRuleSchema>;
 
-export const PreferRuleSchema = z.strictObject({ scope: ScopeSchema, targets: Targets });
+/** A preference is for one task or category, never every job. */
+const PreferScopeSchema = z.discriminatedUnion(
+  'kind',
+  [
+    z.strictObject({ kind: z.literal('task'), id: TargetIdSchema }),
+    z.strictObject({ kind: z.literal('category'), id: TargetIdSchema }),
+  ],
+  { error: 'a preference is for one task or category' },
+);
+export const PreferRuleSchema = z.strictObject({ scope: PreferScopeSchema, targets: Targets });
 export type PreferRule = z.infer<typeof PreferRuleSchema>;
 
 /** The rules alone, as a request carries them: every collection omitted when empty. */
@@ -132,10 +141,8 @@ const DIMENSION_KINDS: Record<OnlyDimension, readonly TargetKind[]> = {
   service: ['service'],
 };
 
-/** The kinds a preference may list. `source` is read only so that a rule an
- *  older version saved for a connected account does not make the rest of the
- *  rules unreadable: {@link withoutAccounts} drops it. */
-const PREFER_KINDS: readonly TargetKind[] = ['provider', 'service', 'source'];
+/** The kinds a preference may list. */
+const PREFER_KINDS: readonly TargetKind[] = ['provider', 'service'];
 
 function duplicates<T>(values: readonly T[], key: (value: T) => string): number[] {
   const seen = new Set<string>();
@@ -206,11 +213,6 @@ export function policyProblems(policy: Pick<SavedPolicy, 'block' | 'only' | 'pre
           path: ['prefer', index, 'targets', at],
           message: 'a preference names providers or services',
         });
-      else if (rule.scope.kind === 'global' && target.kind !== 'source')
-        problems.push({
-          path: ['prefer', index, 'targets', at],
-          message: 'a preference is for one task or category',
-        });
     });
     for (const at of duplicates(rule.targets, targetKey))
       problems.push({ path: ['prefer', index, 'targets', at], message: 'a target named twice' });
@@ -280,33 +282,7 @@ export const SavedPolicySchema = SavedPolicyShapeSchema.superRefine((policy, ctx
   }
   for (const { message, path } of policyProblems(policy))
     ctx.addIssue({ code: 'custom', message, path });
-}).transform(withoutAccounts);
-
-/**
- * THE RULES WITH NO CONNECTED ACCOUNT IN THEM. Versions before this one could
- * save a preference or a block for an account the user connected with
- * `eververb connect`. No account runs through EverVerb any more, so such a
- * target names nothing: it is dropped wherever rules are read, a preference
- * that held only accounts goes with it, and the next saved change leaves it
- * out of the file. A block on EverVerb's own tools stays.
- */
-function withoutAccounts(policy: SavedPolicy): SavedPolicy {
-  const usable = ({ kind, id }: Target) => kind !== 'source' || id === BUILT_IN_SOURCE;
-  return {
-    ...policy,
-    ...(policy.block !== undefined ? { block: policy.block.filter(usable) } : {}),
-    ...(policy.prefer !== undefined
-      ? {
-          prefer: policy.prefer
-            .map((rule) => ({
-              ...rule,
-              targets: rule.targets.filter(({ kind }) => kind !== 'source'),
-            }))
-            .filter(({ targets }) => targets.length > 0),
-        }
-      : {}),
-  };
-}
+});
 
 /** The saved rules, as `router.policy` holds them. */
 export type SavedPolicy = z.infer<typeof SavedPolicyShapeSchema>;

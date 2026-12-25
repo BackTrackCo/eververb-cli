@@ -31,7 +31,7 @@ The provider controls its response. Schema and success-rule checks can detect co
 
 ## Your own provider plans
 
-EverVerb holds no sign-in for a provider and calls none on your plan. Add your provider's MCP server in your assistant. Its calls use your provider plan. Your assistant's own permissions cover those calls, not EverVerb's spending limits. A sign-in that an older version saved with `eververb connect` is no longer read or removed; see [troubleshooting](./troubleshooting.md#sign-ins-saved-by-an-older-version).
+EverVerb holds no sign-in for a provider and calls none on your plan. Add your provider's MCP server in your assistant. Its calls use your provider plan. Your assistant's own permissions cover those calls, not EverVerb's spending limits. A sign-in that an older version saved with `eververb connect` stays on disk, unused.
 
 ## Sharing and secret masking
 

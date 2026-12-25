@@ -83,7 +83,7 @@ Every routing call carries the saved rules, and the file is reread on every call
 | `eververb request --operation <id> [--input '<json>']`, `--job <id>` | Read a routed operation, or run it from a script: the same result the request tool gives, under the same spend limits, with an exit code per status (0 only for a fulfilled run or a read). `--job <id>` collects a job still running. It never asks for approval. |
 | `eververb usage [--since 7d]`                                        | Totals by day from the local ledger.                                                                                                                                                                                                                               |
 
-To use a plan you already pay for: add your provider's MCP server in your assistant. Its calls use your provider plan. EverVerb has no part in those calls. `eververb usage` and `eververb payments` still show calls an older version ran on an account you had connected.
+To use a plan you already pay for: add your provider's MCP server in your assistant. Its calls use your provider plan. EverVerb has no part in those calls.
 
 ## Routing fees and accounting
 

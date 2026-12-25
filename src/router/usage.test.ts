@@ -7,9 +7,8 @@ import { CliError } from '../lib/errors';
 import { runRouterUsage } from './usage';
 
 /**
- * `eververb usage`: the local ledger, totalled by day and by who ran each call,
- * EverVerb's tools from the balance, and calls an older version ran on an account, as a
- * table whose header names the window.
+ * `eververb usage`: the local ledger, totalled by day, as a table whose header
+ * names the window. An older version's account rows are not in it.
  */
 
 let dir: string;
@@ -40,7 +39,7 @@ function row(ts: string, over: Record<string, unknown>) {
 }
 
 describe('usage', () => {
-  it('totals each day by EverVerb’s tools and by an older version’s account calls, and leaves out what is older', async () => {
+  it('totals each day, without account rows, and leaves out what is older', async () => {
     await mkdir(join(dir, 'paid'), { recursive: true });
     await writeFile(
       join(dir, 'paid', 'ledger.jsonl'),
@@ -51,70 +50,29 @@ describe('usage', () => {
         row('2026-10-23T11:00:00.000Z', { amountAtomic: '3000' }),
         // Signed, and never used: the chain says so, so nothing left the balance.
         row('2026-10-23T11:30:00.000Z', { amountAtomic: '50000', settlement: 'not_charged' }),
-        row('2026-10-23T12:00:00.000Z', {
-          source: 'apify',
-          provider: 'Apify',
-          amountAtomic: '0',
-          settlement: 'account',
-        }),
-        row('2026-10-23T13:00:00.000Z', {
-          source: 'apify',
-          provider: 'Apify',
-          amountAtomic: '0',
-          settlement: 'account',
-        }),
+        // An older version's call on the user's own account: nothing paid it here.
+        row('2026-10-23T12:00:00.000Z', { source: 'apify', settlement: 'account' }),
       ].join('\n') + '\n',
     );
     const result = await runRouterUsage(ctx(), {}, { now: () => NOW });
     expect(result.humanLines).toEqual([
-      'Last 7 days                  calls    cost',
-      "  Oct 23   EverVerb's tools      2    $0.01",
-      '  Oct 23   Apify                 2    your plan',
-      "  Oct 22   EverVerb's tools      1    $0.01",
-      `  ${'─'.repeat(45)}`,
-      '  Total                               $0.02  from your EverVerb balance',
+      'Last 7 days  calls    cost',
+      '  Oct 23         2    $0.01',
+      '  Oct 22         1    $0.01',
+      `  ${'─'.repeat(25)}`,
+      '  Total               $0.02  from your EverVerb balance',
       "Routing fees aren't in this history. For longer: eververb usage --since 30d",
     ]);
     expect(result.data).toMatchObject({
-      totals: { balanceCalls: 3, accountCalls: 2 },
+      totals: { balanceCalls: 3 },
       days: [
-        { day: '2026-10-23', source: 'tenjin', calls: 2 },
-        { day: '2026-10-23', source: 'apify', calls: 2, billedTo: 'account' },
-        { day: '2026-10-22', source: 'tenjin', calls: 1 },
+        { day: '2026-10-23', calls: 2 },
+        { day: '2026-10-22', calls: 1 },
       ],
     });
     const day = await runRouterUsage(ctx(), { since: '24h' }, { now: () => NOW });
     expect(day.humanLines?.[0]).toMatch(/^Last 24 hours /);
-    expect(day.data).toMatchObject({ totals: { balanceCalls: 2, accountCalls: 2 } });
-  });
-
-  it('shows an account call whose charge is unknown as may have charged, never as billed', async () => {
-    // Review: a job still running, failed after it started, or answered with
-    // the account's own error read "billed to that account" and was counted
-    // with the calls that billed.
-    await mkdir(join(dir, 'paid'), { recursive: true });
-    const apify = { source: 'apify', provider: 'Apify', amountAtomic: '0', settlement: 'account' };
-    await writeFile(
-      join(dir, 'paid', 'ledger.jsonl'),
-      [
-        row('2026-10-23T10:00:00.000Z', {}),
-        row('2026-10-23T12:00:00.000Z', apify),
-        row('2026-10-23T13:00:00.000Z', { ...apify, charge: 'unknown' }),
-        row('2026-10-23T14:00:00.000Z', { ...apify, charge: 'unknown' }),
-      ].join('\n') + '\n',
-    );
-    const result = await runRouterUsage(ctx(), {}, { now: () => NOW });
-    expect(result.humanLines).toContainEqual(expect.stringMatching(/ Apify +2 +may have charged$/));
-    expect(result.data).toMatchObject({
-      totals: { balanceCalls: 1, accountCalls: 1, mayHaveChargedCalls: 2 },
-      days: [
-        { source: 'tenjin', calls: 1 },
-        { source: 'apify', calls: 1, billedTo: 'account' },
-        { source: 'apify', calls: 2, mayHaveCharged: 'account' },
-      ],
-    });
-    const days = (result.data as { days: Record<string, unknown>[] }).days;
-    expect(days[2]).not.toHaveProperty('billedTo');
+    expect(day.data).toMatchObject({ totals: { balanceCalls: 2 } });
   });
 
   it('takes 24h, 7d, 30d or a date, and nothing else', async () => {
