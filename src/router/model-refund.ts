@@ -3,7 +3,6 @@ import {
   decodePaymentResponseHeader,
   decodePaymentSignatureHeader,
 } from '@x402/core/http';
-import { toClientEvmSigner } from '@x402/evm';
 import {
   BatchSettlementEvmScheme,
   computeChannelId,
@@ -12,13 +11,7 @@ import {
 import { FileClientChannelStorage } from '@x402/evm/batch-settlement/client/file-storage';
 import { lstat, mkdir, opendir, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import {
-  encodeAbiParameters,
-  keccak256,
-  parseAbi,
-  zeroAddress,
-  type TypedDataDefinition,
-} from 'viem';
+import { encodeAbiParameters, keccak256, parseAbi, zeroAddress } from 'viem';
 import { z } from 'zod';
 import { withHeldLock } from '../lib/held-lock';
 import { LockTimeoutError } from '../lib/lock';
@@ -27,6 +20,7 @@ import { formatUsdDisplay, toMoney } from '../lib/money';
 import type { Money } from '../schemas';
 import { creditRefundedExposure } from '../lib/wallet/spend';
 import { chainCheckedStorage } from './channel-record';
+import { channelSigners, voucherAuthorizer } from './channel-signers';
 import { modelInferenceRunDir, modelInferenceRunScope, modelRunDepositKeys } from './model-channel';
 import { RPC_TIMEOUT_MS, type RoutingPayerDeps } from './routing-payer';
 import { readJsonFile, writePrivate } from './store-files';
@@ -423,7 +417,9 @@ export class ModelRefundJournal {
       signed.payload.type === 'refund' ||
       config.salt !== modelInferenceRunScope(this.origin, runId).salt ||
       config.payer !== signer.address.toLowerCase() ||
-      config.payerAuthorizer !== config.payer ||
+      // The payer signs its own vouchers; for a signed-in balance, this
+      // computer's key does.
+      config.payerAuthorizer !== voucherAuthorizer(signer) ||
       signed.payload.voucher.channelId !== channelId
     ) {
       throw new Error('Payment does not belong to this inference run');
@@ -531,26 +527,21 @@ export class ModelRefundJournal {
     const readContract = this.deps.readContract;
     if (!readContract || !this.deps.readChainId) return this.wait(path, 'no chain reads');
     const signer = await this.deps.getSigner();
-    if (saved.channel.payer !== signer.address.toLowerCase())
+    if (
+      saved.channel.payer !== signer.address.toLowerCase() ||
+      saved.channel.payerAuthorizer !== voucherAuthorizer(signer)
+    )
       return this.wait(path, 'another wallet');
     if (saved.network !== `eip155:${await this.deps.readChainId(RPC_TIMEOUT_MS)}`) {
       return this.wait(path, 'another chain');
     }
-    const clientSigner = toClientEvmSigner(
-      {
-        address: signer.address,
-        signTypedData: (message) => {
-          signal.throwIfAborted();
-          return signer.signTypedData(message as unknown as TypedDataDefinition);
-        },
+    const signers = channelSigners(signer, () => signal.throwIfAborted(), {
+      readContract: (args) => {
+        signal.throwIfAborted();
+        return readContract(args, RPC_TIMEOUT_MS);
       },
-      {
-        readContract: (args) => {
-          signal.throwIfAborted();
-          return readContract(args, RPC_TIMEOUT_MS);
-        },
-      },
-    );
+    });
+    const clientSigner = signers.payer;
     if (!(await this.fundingSettled(saved, readContract, signal)))
       return this.wait(path, 'deposit not settled');
     const [balance, totalClaimed] = await readChannelBalanceAndTotalClaimed(
@@ -581,6 +572,7 @@ export class ModelRefundJournal {
           : (await readChannelBalanceAndTotalClaimed(clientSigner, channelId))[0],
     );
     const scheme = new BatchSettlementEvmScheme(clientSigner, {
+      ...signers.scheme,
       storage,
       salt: saved.channel.salt,
     });

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import type { Address, Hex } from 'viem';
+import { recoverMessageAddress, size, slice, type Address, type Hex } from 'viem';
 import * as Keystore from 'ox/Keystore';
+import { kernelWrappedHash, type KernelWallet } from './crossmint';
 import type { SignedInWalletRecord, WalletRecord } from './store';
 
 /** Shared test-only fixtures for encrypted (keystore v3) wallet records. Never bundled into dist. */
@@ -87,3 +88,31 @@ export async function signedInRecord(
     ...fields,
   };
 }
+
+/**
+ * WHAT THE WALLET CONTRACT DOES WITH A SIGNATURE, as Kernel v3.3's source has
+ * it: read `0x02`, the permission id and `0xff`, then check that the rest is
+ * the installed key's personal signature over the wrapped hash. Returns the
+ * address that signed, or null for a signature not in that form.
+ */
+export async function signerTheWalletSees(
+  wallet: KernelWallet,
+  hash: Hex,
+  signature: Hex,
+): Promise<Address | null> {
+  if (size(signature) !== 71) return null;
+  if (slice(signature, 0, 1) !== '0x02' || slice(signature, 5, 6) !== '0xff') return null;
+  if (slice(signature, 1, 5).toLowerCase() !== wallet.permissionId.toLowerCase()) return null;
+  return recoverMessageAddress({
+    message: { raw: kernelWrappedHash(wallet, hash) },
+    signature: slice(signature, 6),
+  });
+}
+
+/** The wallet a signed-in record names, as the recipe takes it. */
+export const walletOfRecord = (record: SignedInWalletRecord): KernelWallet => ({
+  address: record.address as Address,
+  chainId: record.chainId,
+  kernel: record.kernel,
+  permissionId: record.permissionId as Hex,
+});

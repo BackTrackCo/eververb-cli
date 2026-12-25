@@ -6,7 +6,6 @@ import { decodePaymentSignatureHeader } from '@x402/core/http';
 import {
   hashMessage,
   hashTypedData,
-  recoverMessageAddress,
   recoverTypedDataAddress,
   size,
   slice,
@@ -20,7 +19,6 @@ import { classifyUnlockError } from '../wallet-unlock';
 import { buildExactPayment } from '../x402-pay';
 import {
   createCrossmintProvider,
-  kernelWrappedHash,
   rpcWalletChain,
   signForKernelWallet,
   type CrossmintProviderDeps,
@@ -28,8 +26,13 @@ import {
   type WalletAnswer,
   type WalletChain,
 } from './crossmint';
-import { writeWalletRecord, type SignedInWalletRecord } from './store';
-import { KNOWN_PASSPHRASE, signedInRecord } from './test-support';
+import { writeWalletRecord } from './store';
+import {
+  KNOWN_PASSPHRASE,
+  signedInRecord,
+  signerTheWalletSees,
+  walletOfRecord,
+} from './test-support';
 
 /**
  * A PUBLIC, SETTLED PAYMENT from a wallet of this kind, read from Base mainnet:
@@ -77,26 +80,6 @@ const SETTLED = {
     '0x02bf177aa2ff6ed04b6ac4ad53ba350f7d8f7e4f37dc9f5117d0084e1c48e33fdfd0679ecde906daab3553cf310611e5d00a4de49684eb83599dd7a8a2c770ae3cef0d4b25501b',
 } as const;
 
-/**
- * WHAT THE WALLET CONTRACT DOES WITH A SIGNATURE, as Kernel v3.3's source has
- * it: read `0x02`, the permission id and `0xff`, then check that the rest is
- * the installed key's personal signature over the wrapped hash. Returns the
- * address that signed, or null for a signature not in that form.
- */
-async function signerTheWalletSees(
-  wallet: KernelWallet,
-  hash: Hex,
-  signature: Hex,
-): Promise<Address | null> {
-  if (size(signature) !== 71) return null;
-  if (slice(signature, 0, 1) !== '0x02' || slice(signature, 5, 6) !== '0xff') return null;
-  if (slice(signature, 1, 5).toLowerCase() !== wallet.permissionId.toLowerCase()) return null;
-  return recoverMessageAddress({
-    message: { raw: kernelWrappedHash(wallet, hash) },
-    signature: slice(signature, 6),
-  });
-}
-
 /** A chain whose wallet has `key` installed: it answers as the contract would. */
 function chainWith(wallet: KernelWallet, key: Address): WalletChain & { asked: number } {
   const chain = {
@@ -126,13 +109,6 @@ afterEach(async () => {
   await rm(tmp, { recursive: true, force: true });
 });
 
-const walletOf = (record: SignedInWalletRecord): KernelWallet => ({
-  address: record.address as Address,
-  chainId: record.chainId,
-  kernel: record.kernel,
-  permissionId: record.permissionId as Hex,
-});
-
 /** A signed-in data dir whose key opens with the env passphrase, and its provider. */
 async function signedIn(
   deps: Partial<CrossmintProviderDeps> = {},
@@ -142,7 +118,7 @@ async function signedIn(
   const record = await signedInRecord(key, recordFields);
   await writeWalletRecord(dataDir, record);
   const computer = privateKeyToAccount(key);
-  const wallet = walletOf(record);
+  const wallet = walletOfRecord(record);
   const provider = createCrossmintProvider({
     dir: dataDir,
     env: { TENJIN_WALLET_PASSPHRASE: KNOWN_PASSPHRASE },

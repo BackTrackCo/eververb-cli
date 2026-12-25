@@ -17,11 +17,16 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TypedDataDefinition } from 'viem';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { afterEach, expect, it, vi } from 'vitest';
 import { withHeldLock } from '../lib/held-lock';
 import { holder, killChildren } from '../lib/held-lock-test/child';
 import { readSpendSummary, spentOf } from '../lib/spend-ledger';
+import { createCrossmintProvider } from '../lib/wallet/crossmint';
+import type { EverVerbSigner } from '../lib/wallet/provider';
 import { createLocalSpendAuthorizer } from '../lib/wallet/spend';
+import { writeWalletRecord } from '../lib/wallet/store';
+import { KNOWN_PASSPHRASE, signedInRecord } from '../lib/wallet/test-support';
 import { SIWX_HEADER } from '../lib/siwx';
 import { MISMATCH, TEST_POLICY, testSigner } from './fee-test-utils';
 import { modelInferenceRunDir, modelInferenceRunScope } from './model-channel';
@@ -79,19 +84,50 @@ function challenge(
   return new Response(null, { status: 402, headers });
 }
 
-async function fixture() {
+/**
+ * A signer for a signed-in balance on Base: the real provider over a throwaway
+ * key, with a wallet that accepts this computer.
+ */
+async function signedInSigner(dataDir: string): Promise<EverVerbSigner> {
+  const walletDir = join(dataDir, 'signed-in');
+  await writeWalletRecord(walletDir, await signedInRecord(generatePrivateKey(), { chainId: 8453 }));
+  return createCrossmintProvider({
+    dir: walletDir,
+    env: { TENJIN_WALLET_PASSPHRASE: KNOWN_PASSPHRASE },
+    passphrase: { platform: 'openbsd' as NodeJS.Platform },
+    chain: { accepts: async () => 'accepted' },
+  }).getSigner();
+}
+
+async function fixture(
+  opts: {
+    /** Pay from a signed-in balance, not from a wallet saved on this computer. */
+    signedIn?: boolean;
+    /** The address the payment names as the one that signs its vouchers. */
+    payerAuthorizer?: `0x${string}`;
+  } = {},
+) {
   const dataDir = await mkdtemp(join(tmpdir(), 'model-refund-'));
   dirs.push(dataDir);
   const runId = randomUUID();
   await mkdir(join(dataDir, 'model-jobs'), { recursive: true });
-  const signer = testSigner();
+  const signer = opts.signedIn === true ? await signedInSigner(dataDir) : testSigner();
   const sdk = toClientEvmSigner({
     address: signer.address,
     signTypedData: (args) => signer.signTypedData(args as unknown as TypedDataDefinition),
   });
+  // Who signs the vouchers: the wallet itself, or this computer's key for a signed-in balance.
+  const vouchers =
+    signer.voucherSigner === undefined
+      ? sdk
+      : toClientEvmSigner({
+          address: signer.voucherSigner.address,
+          signTypedData: (args) =>
+            signer.voucherSigner!.signTypedData(args as unknown as TypedDataDefinition),
+        });
   const channelConfig = {
     payer: signer.address,
-    payerAuthorizer: signer.address,
+    payerAuthorizer: opts.payerAuthorizer ?? vouchers.address,
     receiver: requirements.payTo as `0x${string}`,
     receiverAuthorizer: requirements.extra.receiverAuthorizer as `0x${string}`,
     token: requirements.asset as `0x${string}`,
@@ -106,6 +142,7 @@ async function fixture() {
     channelConfig,
     '1000',
     '300',
+    vouchers,
   );
   const signature = encodePaymentSignatureHeader({
     x402Version: 2,
@@ -150,7 +187,7 @@ async function fixture() {
     nonces.push(String(proof?.nonce));
     if (state.next === 'corrective' && nonces.length === 1) {
       state.claimed = 400n;
-      const voucher = await signVoucher(sdk, channelId, '400', network);
+      const voucher = await signVoucher(vouchers, channelId, '400', network);
       return challenge(
         {
           ...requirements,
@@ -259,6 +296,34 @@ it('journals only channel metadata and refunds the unspent amount with the pinne
   expect(fetchImpl).toHaveBeenCalledTimes(2);
   expect(await hasModelRefundRecords(dataDir)).toBe(false);
   await expect(record()).rejects.toThrow('already sealed');
+});
+
+// A signed-in balance pays, and this computer's key signs the channel's
+// vouchers. The journal must take that payment as the run's own, and the
+// refund must be signed by the same key: the fake seller checks the channel
+// id, which is made from the address that signs.
+it('refunds the unspent amount of a run a signed-in balance paid', async () => {
+  const { runId, record, journal, fetchImpl } = await fixture({ signedIn: true });
+  await record();
+  await expect(journal.close(runId)).resolves.toEqual({
+    state: 'refunded',
+    amountAtomic: '700',
+    transaction,
+  });
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+});
+
+// A wallet saved on this computer signs its own vouchers. A payment that names
+// any other address for them is not this run's, as it never was.
+it.each([
+  ['a wallet saved on this computer', {}],
+  ['a signed-in balance', { signedIn: true }],
+])('refuses a payment of %s whose vouchers another address would sign', async (_kind, opts) => {
+  const { record } = await fixture({
+    ...opts,
+    payerAuthorizer: privateKeyToAccount(generatePrivateKey()).address,
+  });
+  await expect(record()).rejects.toThrow('does not belong to this inference run');
 });
 
 it('skips a live run, and later refuses a changed router identity', async () => {
