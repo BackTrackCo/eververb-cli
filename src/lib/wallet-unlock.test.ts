@@ -23,6 +23,8 @@ const REASONS: UnlockReason[] = [
   'env_passphrase_wrong',
   'keychain_locked',
   'unlock_timeout',
+  'signed_out',
+  'sign_in_unfinished',
 ];
 
 function named(name: string): Error {

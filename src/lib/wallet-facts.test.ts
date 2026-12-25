@@ -51,6 +51,31 @@ describe('readWalletFacts', () => {
     expect(typeof facts.sidecarMtimeMs).toBe('number');
   });
 
+  // A signed-in record keeps the balance's address at the top level, so this
+  // reader (and the one in every released CLI) answers "is there a wallet" and
+  // "what address" without knowing the kind. The saved passphrase is filed
+  // under this computer's own address, which facts do not look up: they say
+  // "unknown", never a wrong "passphrase missing".
+  it('reads a signed-in record as a wallet at the balance address', async () => {
+    const computer = '0x' + 'Cd'.repeat(20);
+    await writeFile(
+      walletPath(dir),
+      JSON.stringify({
+        schemaVersion: 3,
+        provider: 'crossmint',
+        address: ADDRESS,
+        signer: { address: computer, keystore: {} },
+      }),
+    );
+    await writePassphraseRecord(dir, computer, { store: 'keychain', by: 'create' });
+    expect(await readWalletFacts(dir, {})).toMatchObject({
+      walletFile: 'present',
+      address: ADDRESS,
+      passphraseStore: null,
+      passphraseFileMissing: false,
+    });
+  });
+
   it.each<[string, string]>([
     ['bad JSON', '{oops'],
     ['no address', JSON.stringify({ schemaVersion: 2 })],

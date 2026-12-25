@@ -254,7 +254,30 @@ export async function verifyLocalWallet(deps: LocalProviderDeps): Promise<Wallet
       source: 'key-env',
     };
   }
+  return verifyStoredKey(cred, deps);
+}
 
+/**
+ * A key at rest: its Keystore v3 document and the address it must derive. The
+ * address is also the account its passphrase is filed under. A local wallet's
+ * is the wallet's own address; a signed-in computer's is its key's.
+ */
+export interface StoredKey {
+  keystore: Keystore.Keystore;
+  address: Address;
+}
+
+/**
+ * {@link verifyLocalWallet}'s proof for one stored key, on the same terms: no
+ * prompt, no write, a deadline on every store read. `onOpened` receives the
+ * account when the verdict is `verified`, for a caller that must then ask
+ * something only the key can answer (the signed-in provider asks the chain).
+ */
+export async function verifyStoredKey(
+  cred: StoredKey,
+  deps: LocalProviderDeps,
+  onOpened?: (account: PrivateKeyAccount) => void,
+): Promise<WalletVerification> {
   const account = walletStoreAccount(cred.address);
   const passphraseDeps: PassphraseDeps = {
     env: deps.env,
@@ -310,6 +333,7 @@ export async function verifyLocalWallet(deps: LocalProviderDeps): Promise<Wallet
   }
   const origin = resolvedOrigin(resolved, account, deps.dir);
   if (opened.kind === 'ok') {
+    onOpened?.(opened.account);
     return {
       status: 'verified',
       detail: `keystore decrypts with the passphrase from ${origin}`,
@@ -354,6 +378,7 @@ export async function verifyLocalWallet(deps: LocalProviderDeps): Promise<Wallet
     return cancelled;
   }
   if (fallback.kind === 'ok') {
+    onOpened?.(fallback.account);
     return {
       status: 'verified',
       detail: `keystore decrypts with the passphrase from ${resolvedOrigin(saved, account, deps.dir)}; TENJIN_WALLET_PASSPHRASE does not open it`,
@@ -878,7 +903,21 @@ async function accountForSigning(
   warnOnce: (keystoreId: string) => void,
 ): Promise<PrivateKeyAccount> {
   if (cred.source === 'env') return accountFromKey(cred.key, 'env');
+  return unlockStoredKey(cred, deps, warnOnce);
+}
 
+/**
+ * {@link accountForSigning} for one stored key: the passphrase resolved for its
+ * address, the keystore decrypted, the key checked against that address, and
+ * the opened account cached for the process. The signed-in provider opens this
+ * computer's key through it, so both kinds share one unlock, one cache and one
+ * set of `details.unlock` reasons.
+ */
+export async function unlockStoredKey(
+  cred: StoredKey,
+  deps: LocalProviderDeps,
+  warnOnce: (keystoreId: string) => void,
+): Promise<PrivateKeyAccount> {
   const id = cred.keystore.id;
   const cached = signerCache.get(id);
   if (cached !== undefined) {

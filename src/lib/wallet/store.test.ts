@@ -2,15 +2,23 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, rm, writeFile, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { generatePrivateKey } from 'viem/accounts';
 import { CliError } from '../errors';
 import {
+  SIGNED_IN_SCHEMA_VERSION,
   WALLET_SCHEMA_VERSION,
+  WalletRecordSchema,
+  readAnyWalletRecord,
   readWalletRecord,
+  recordNamesSignedIn,
   walletFileExists,
   walletFileMode,
   writeWalletRecord,
 } from './store';
-import { fakeRecord } from './test-support';
+import { fakeRecord, signedInRecord } from './test-support';
+
+/** A throwaway key, new on every run. */
+const KNOWN_KEY = generatePrivateKey();
 
 const isWindows = process.platform === 'win32';
 
@@ -159,5 +167,62 @@ describe('walletFileExists / walletFileMode', () => {
     await writeWalletRecord(dataDir, fakeRecord());
     expect(await walletFileExists(dataDir)).toBe(true);
     expect(await walletFileMode(dataDir)).not.toBeNull();
+  });
+});
+
+describe('a signed-in record', () => {
+  it('round-trips, and never holds the raw key', async () => {
+    const record = await signedInRecord(KNOWN_KEY);
+    await writeWalletRecord(dataDir, record);
+    expect(await readAnyWalletRecord(dataDir)).toEqual(record);
+    expect(await recordNamesSignedIn(dataDir)).toBe(true);
+    expect(await readFile(walletFile(), 'utf8')).not.toContain(KNOWN_KEY.slice(2));
+  });
+
+  // `wallet create --replace`, `wallet repair` and the local provider read
+  // through readWalletRecord. Handing them this record would let them treat a
+  // balance as a key file: replace it, or ask for a passphrase nobody chose.
+  it('is refused, not returned, to a caller that wants a local wallet', async () => {
+    await writeWalletRecord(dataDir, await signedInRecord(KNOWN_KEY));
+    const err = (await readWalletRecord(dataDir).catch((e) => e)) as CliError;
+    expect(err.code).toBe('REFUSED');
+    expect(err.fix).not.toContain('wallet create');
+  });
+
+  // WHAT A RELEASED CLI DOES WITH IT. Every release reads version 2 only: it
+  // refuses a higher version with "written by a newer eververb" and tells the
+  // person to update, never to recreate. That holds only while this record's
+  // version is above 2 and its shape is not a version-2 wallet.
+  it('is one an older CLI refuses with "update", never reads as its own', async () => {
+    const record = await signedInRecord(KNOWN_KEY);
+    expect(record.schemaVersion).toBe(SIGNED_IN_SCHEMA_VERSION);
+    expect(SIGNED_IN_SCHEMA_VERSION).toBeGreaterThan(WALLET_SCHEMA_VERSION);
+    expect(WalletRecordSchema.safeParse(record).success).toBe(false);
+    expect(WalletRecordSchema.safeParse({ ...record, schemaVersion: 2 }).success).toBe(false);
+  });
+
+  // The same rule, seen from this build: the kind after this one.
+  it('of a later kind is a downgrade to this build, with the update fix', async () => {
+    await writeWalletRecord(dataDir, fakeRecord());
+    await writeFile(
+      walletFile(),
+      JSON.stringify({ ...(await signedInRecord(KNOWN_KEY)), schemaVersion: 4 }),
+    );
+    const err = (await readAnyWalletRecord(dataDir).catch((e) => e)) as CliError;
+    expect(err.code).toBe('CONTRACT_MISMATCH');
+    expect(err.message).toContain('reads v3');
+    expect(await recordNamesSignedIn(dataDir)).toBe(true);
+  });
+
+  // "Move it aside and run wallet create" is the local fix. On a signed-in
+  // computer it would swap the person's balance for an empty local wallet.
+  it('that is damaged sends the person to sign in again, never to create a wallet', async () => {
+    await writeWalletRecord(dataDir, fakeRecord());
+    const damaged = { ...(await signedInRecord(KNOWN_KEY)), permissionId: 'not-an-id' };
+    await writeFile(walletFile(), JSON.stringify(damaged));
+    const err = (await readAnyWalletRecord(dataDir).catch((e) => e)) as CliError;
+    expect(err.code).toBe('WALLET_INVALID_KEY');
+    expect(err.fix).toContain('eververb login');
+    expect(err.fix).not.toContain('wallet create');
   });
 });

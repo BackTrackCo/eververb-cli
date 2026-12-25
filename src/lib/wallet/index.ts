@@ -1,8 +1,11 @@
 import { CliError } from '../errors';
 import { emitNotice } from '../output';
 import { spendLedgerPath } from '../paths';
+import { resolveContextSettings } from '../settings';
+import { createCrossmintProvider, rpcWalletChain, type CrossmintProviderDeps } from './crossmint';
 import { createLocalProvider, type PassphraseOverrides, type WalletWarning } from './local';
 import { createLocalSpendAuthorizer, type SpendAuthorizer } from './spend';
+import { recordNamesSignedIn } from './store';
 import type { SpendPolicy } from '../policy';
 import type { CommandContext } from '../../context';
 import type { WalletDescription, WalletProvider } from './provider';
@@ -29,6 +32,14 @@ export {
   type UnarchivedReason,
   type WalletWarning,
 } from './local';
+export {
+  cannotSendError,
+  createCrossmintProvider,
+  rpcWalletChain,
+  type CrossmintProviderDeps,
+  type WalletChain,
+} from './crossmint';
+export { SIGNED_IN_PROVIDER } from './store';
 export { classifyUnlockError, ENV_PASSPHRASE_WRONG, type UnlockReason } from '../wallet-unlock';
 export {
   createLocalSpendAuthorizer,
@@ -56,8 +67,49 @@ export interface ResolveWalletProviderOptions {
 }
 
 /**
- * The commands' one entry to a wallet. Production always gets the `local`
- * provider bound to the context's data dir and process env; tests pass
+ * THE WALLET THIS DATA DIR HOLDS, WHICHEVER KIND IT IS. Every caller that used
+ * to build the local provider itself (the commands, doctor, install) builds
+ * this instead, so none of them can read a signed-in computer's record as a
+ * local wallet.
+ *
+ * The kind is read from the record on every call, never remembered: a sign-in
+ * that lands while `eververb mcp` runs is seen by its next call. A record that
+ * names the signed-in kind goes to that provider. EVERYTHING ELSE goes to the
+ * one local provider held here, untouched: a local record, no record, a record
+ * nothing can parse, and any record while TENJIN_WALLET_KEY is set, since that
+ * key is a wallet of its own and wins as it always has. So with a local
+ * record this is the local provider, call for call, and its once-per-instance
+ * warning still fires once.
+ *
+ * `id` cannot wait for a file read, so it is the local provider's: the only
+ * reader is `describeWallet`'s message for an uncoded failure, which neither
+ * provider produces.
+ */
+export function createWalletProvider(deps: CrossmintProviderDeps): WalletProvider {
+  const local = createLocalProvider(deps);
+  const signedIn = createCrossmintProvider(deps);
+  const pick = async (): Promise<WalletProvider> => {
+    const envKey = deps.env.TENJIN_WALLET_KEY;
+    if (envKey !== undefined && envKey.trim().length > 0) return local;
+    return (await recordNamesSignedIn(deps.dir)) ? signedIn : local;
+  };
+  return {
+    id: local.id,
+    describe: async () => (await pick()).describe(),
+    getSigner: async () => (await pick()).getSigner(),
+    diagnostics: async () => (await pick()).diagnostics(),
+    verify: async () =>
+      (await (await pick()).verify?.()) ?? {
+        status: 'unverified',
+        detail: 'this wallet cannot be verified without a prompt',
+      },
+  };
+}
+
+/**
+ * The commands' one entry to a wallet. Production gets the provider for the
+ * record in the context's data dir ({@link createWalletProvider}): the `local`
+ * provider, or the signed-in one when the record names it. Tests pass
  * `opts.provider` to prove `show`/`balance` work against any provider without a
  * real key on disk.
  *
@@ -74,11 +126,13 @@ export function resolveWalletProvider(
   opts: ResolveWalletProviderOptions = {},
 ): WalletProvider {
   if (opts.provider !== undefined) return opts.provider;
-  return createLocalProvider({
+  return createWalletProvider({
     dir: ctx.dataDir,
     env: process.env,
     passphrase: { ...opts.passphrase, isTTY: ctx.io.isTTY ? undefined : false },
     onWarning: opts.onWarning ?? ((w) => emitNotice(ctx.io, w.message, { json: ctx.flags.json })),
+    // Read only by the signed-in provider, and only when it unlocks.
+    chain: rpcWalletChain(async () => (await resolveContextSettings(ctx)).rpcUrl),
   });
 }
 

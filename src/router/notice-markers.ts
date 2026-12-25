@@ -47,6 +47,8 @@ const UNLOCK_CLASS: ReadonlyArray<UnlockReason | 'wallet_locked'> = [
   'passphrase_missing',
   'passphrase_wrong',
   'env_passphrase_wrong',
+  'signed_out',
+  'sign_in_unfinished',
   'keychain_locked',
   'unlock_timeout',
   'wallet_locked',
