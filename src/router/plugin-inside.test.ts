@@ -3,10 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CommandContext } from '../context';
+import { testCtx } from '../context-test-utils';
 import { CliError } from '../lib/errors';
-import { walletPath } from '../lib/paths';
+import { runWalletCreate } from '../commands/wallet';
+import { runtimeDir, walletPath } from '../lib/paths';
 import { placePluginCopy } from '../lib/plugin-copy-test-utils';
-import { runtimeDir } from '../lib/paths';
+import { StoreExecError, type ExecFn } from '../lib/wallet/passphrase';
 import { runtimeStatePath } from '../lib/runtime-layout';
 import { HOSTS_FILE } from './hosts';
 import {
@@ -116,6 +118,25 @@ describe('pluginFirstRun', () => {
     // decision stands, so a later start makes no second wallet.
     expect(await pluginFirstRun(ctx(), deps(create))).toBe('decided');
     expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes a real wallet file with the create that `eververb wallet create` runs', async () => {
+    // The default create on a machine with no OS credential store, so the
+    // passphrase goes to the 0600 file and no test touches a keychain. Caught:
+    // a create that prompts, or needs more than the server's context has.
+    const noSecretService: ExecFn = async () => {
+      throw new StoreExecError('secret-tool', { code: 'ENOENT', enoent: true });
+    };
+    const create = (c: CommandContext) =>
+      runWalletCreate(c, {
+        env: {},
+        passphrase: { platform: 'linux', isTTY: false, exec: noSecretService },
+      });
+    // The context `eververb mcp` builds: JSON output, no terminal.
+    const server = testCtx(dataDir, { timeout: 10_000 });
+    expect(await pluginFirstRun(server, deps(create))).toBe('created');
+    expect(existsSync(walletPath(dataDir))).toBe(true);
+    expect(await pluginFirstRun(server, deps(create))).toBe('existing');
   });
 
   it('makes no wallet against a recorded no', async () => {
