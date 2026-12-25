@@ -10,6 +10,7 @@ import {
   RouteSkipped,
   DEADLINE_AFTER_PAYMENT_SENT,
   PAYMENT_FAILED,
+  TOP_UP_PENDING,
   type DecisionDeps,
   type DecisionOutcome,
   type HookResponse,
@@ -222,7 +223,9 @@ export async function requestRunOnce(
   const first = await requestRun(request, deps);
   const mayHaveLostIt =
     (first.status === 'skipped' &&
-      (first.why === DEADLINE_AFTER_PAYMENT_SENT || first.why === PAYMENT_FAILED)) ||
+      (first.why === DEADLINE_AFTER_PAYMENT_SENT ||
+        first.why === PAYMENT_FAILED ||
+        (first.why === TOP_UP_PENDING && first.sent === true))) ||
     (first.status === 'failed' && first.noAnswer === true && first.unreachable !== true);
   if (!mayHaveLostIt) return first;
   await deps.route?.landed?.();

@@ -57,6 +57,7 @@ import { settingsRefusal, UNREADABLE, type SettingsRefusal } from './settings-ch
 import type { WireSettings } from './settings-wire';
 import {
   DEADLINE_AFTER_PAYMENT_SENT,
+  TOP_UP_PENDING,
   isAccountSpec,
   MAX_INPUT_BYTES,
   reportSpecOutcome,
@@ -86,7 +87,7 @@ import {
   type PlanStop,
   type QuotedCall,
 } from './plan';
-import { shortOfFunds, unpaidSentence, type RouteFor } from './fee';
+import { shortOfFunds, TOP_UP_PENDING_SENTENCE, unpaidSentence, type RouteFor } from './fee';
 import { termsNotice } from './terms-notice';
 import { agentFixOf } from './wallet-reasons';
 import { openLookupFooter, SILENT_FOOTER, type LookupFooter } from './progress';
@@ -865,6 +866,11 @@ async function requestTool(
     // the user's to hear once; a busy channel, a slow unlock or a top-up still
     // on its way is not.
     const lasting = unpaidSentence(fresh.why, 'agent', fresh.quotedAtomic);
+    if (fresh.why === TOP_UP_PENDING) {
+      return fail('native', TOP_UP_PENDING_SENTENCE, {
+        nextStep: 'Use your own tools for this one.',
+      });
+    }
     return fail(
       'native',
       fresh.why === DEADLINE_AFTER_PAYMENT_SENT

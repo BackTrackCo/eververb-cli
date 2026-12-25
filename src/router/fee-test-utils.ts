@@ -112,6 +112,11 @@ export class FakeRouter {
   hold: Promise<void> | null = null;
   /** Called as a paid request starts holding its channel, by `delayMs` or `hold`. */
   onDelayArmed?: () => void;
+  /** Every deposit's settle answers `settlement_pending`, with a transaction
+   *  and no receipt for the call: `landed` has the money on chain at once,
+   *  `in_flight` only after {@link land}. */
+  settlementPending: 'landed' | 'in_flight' | null = null;
+  private readonly inFlight: (() => void)[] = [];
   /** The body a settled paid call answers with. */
   body: unknown = NATIVE;
   /** The wallet the facilitator verifies a deposit against; null checks nothing. */
@@ -236,6 +241,23 @@ export class FakeRouter {
         return this.error(url.toString(), this.insufficientError);
       }
     }
+    if (payload.type === 'deposit' && this.settlementPending !== null) {
+      const land = () => {
+        channel.balance += BigInt(payload.deposit!.amount);
+        this.deposits += 1;
+        this.depositedOn.push(warm ? 'warm' : 'call');
+      };
+      if (this.settlementPending === 'landed') land();
+      else this.inFlight.push(land);
+      return json({}, 402, {
+        'PAYMENT-RESPONSE': encodePaymentResponseHeader({
+          success: false,
+          errorReason: 'settlement_pending',
+          transaction: `0x${'ab'.repeat(32)}`,
+          network: NETWORK,
+        }),
+      });
+    }
     // `warm` is answered in code, with no gate, and settles at $0.
     const charge = warm ? 0n : this.charged(matched);
     channel.pending = true;
@@ -280,6 +302,11 @@ export class FakeRouter {
       }),
     });
   };
+
+  /** The pending deposits reach the chain. */
+  land(): void {
+    for (const land of this.inFlight.splice(0)) land();
+  }
 
   /** The escrow's `channels(id)`: balance and total claimed. */
   readonly readContract = async (args: { args?: readonly unknown[] }) => {

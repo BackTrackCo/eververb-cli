@@ -1494,6 +1494,9 @@ export class RouteSkipped extends Error {
 export const CHANNEL_BUSY = 'channel_busy';
 /** The paid call got no answer, a refused payment or a server error. */
 export const PAYMENT_FAILED = 'payment_failed';
+/** A routing top-up was sent and may still land: no second one is signed until
+ *  the chain shows it or its authorization can no longer be used. */
+export const TOP_UP_PENDING = 'top_up_pending';
 /** The router's 402 asks for no payment this client can make: nothing is signed. */
 export const PAYMENT_UNSUPPORTED = 'payment_unsupported';
 /** The payment went out and the call's budget ran out before its answer:

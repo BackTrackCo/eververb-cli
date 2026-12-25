@@ -17,6 +17,7 @@ import { createQuote } from '../lib/spend-quotes';
 import {
   type DecisionRoute,
   DEADLINE_AFTER_PAYMENT_SENT,
+  TOP_UP_PENDING,
   MAX_INPUT_BYTES,
   unmetRequires,
   type DecisionDeps,
@@ -24,7 +25,13 @@ import {
   type OperationRow,
   type ToolSpec,
 } from './decision';
-import { fundForCommand, ROUTING_FEE_PERCENT, unpaidSentence, type RunFee } from './fee';
+import {
+  fundForCommand,
+  ROUTING_FEE_PERCENT,
+  TOP_UP_PENDING_SENTENCE,
+  unpaidSentence,
+  type RunFee,
+} from './fee';
 import type { TaskOffer } from './decision';
 import { maskDeep } from './paid';
 import { approveStep, planStop, quoteView, type PlanWords } from './plan';
@@ -737,6 +744,13 @@ async function runAnswer(
         { nextStep: 'Use your own tools for this one.' },
       );
       return { stop: { ...sent, envelope: { ...sent.envelope, routingPaymentSent: true } } };
+    }
+    if (asked.why === TOP_UP_PENDING) {
+      const out = fail('native', TOP_UP_PENDING_SENTENCE, {
+        nextStep: `Use your own tools for this one.${approved ? ' The approval is used, so a new call asks again.' : ''}`,
+      });
+      const sent = asked.sent === true ? { routingPaymentSent: true } : {};
+      return { stop: { ...out, envelope: { ...out.envelope, topUpPending: true, ...sent } } };
     }
     // A reason that lasts (money, the wallet, a limit, the fee's price) is the
     // user's to hear once; a busy channel, a slow unlock or a top-up still on
