@@ -105,7 +105,7 @@ const CONFIG_RULE =
   'exact name with `eververb config names <word>`, run the operation (`eververb config <command> ' +
   '--help` shows its flags) and tell the user its readback. A name error suggests the fix. ' +
   'Those settings only change what EverVerb offers on its own: a tool the user asks for by name ' +
-  "still runs through `{tool}`. Never change EverVerb's settings yourself.";
+  "still runs through `{operation}`, or `{tool}` for a free one. Never change EverVerb's settings yourself.";
 
 /**
  * THE USER'S OWN MCP SERVER COMES FIRST. Soft guidance, and the only thing that
@@ -152,7 +152,7 @@ export const INSTRUCTIONS =
   'Run it with `{operation, input}`. ' +
   `${SCOPE_RULE} Call it alone and wait for its result. Routing fees and tool charges paid from the EverVerb balance ` +
   'follow the user’s spend limits. ' +
-  'Routing top-ups count once, when sent. A call whose total is over the per-call limit or remaining daily budget pays ' +
+  'Your limits cover the total of a call, the routing fee included. A call whose total is over the per-call limit or remaining daily budget pays ' +
   'nothing and returns `needs_approval` with what it costs; its `nextStep` says ' +
   'what follows. When the user asks to add funds to EverVerb, run `eververb fund 5` (or the ' +
   'amount they name). When the user has a promo or event code, run `eververb fund` and tell ' +
@@ -562,9 +562,10 @@ export function buildRouterMcpServer(opts: RouterMcpOptions = {}): McpServer {
           .string()
           .optional()
           .describe(
-            'Sent alone: a few words for a need, or "" for every tool by kind. Lists the operations, each with its input fields. ' +
-              'available to run, each with its id, name, what it does and its price. Free. The ' +
-              'names a settings rule takes come from `eververb config names` instead.',
+            'Sent alone: a few words for a need, or "" for every tool by kind. Lists the tools ' +
+              'available to run, each with its id, name, what it does and its price, a paid ' +
+              'operation with its input fields too. Free. The names a settings rule takes come ' +
+              'from `eververb config names` instead.',
           ),
         tool: z
           .string()

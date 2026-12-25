@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BatchSettlementEvmScheme } from '@x402/evm/batch-settlement/server';
 import { KEYCHAIN_LOCKED_FIX, REPAIR_CLAUSE } from '../lib/wallet-unlock';
-import {
-  CHANNEL_DEPOSIT_ATOMIC,
-  depositSentence,
-  routingDepositAtomic,
-  unpaid,
-  unpaidSentence,
-} from './fee';
+import { CHANNEL_DEPOSIT_ATOMIC, routingDepositAtomic, unpaid, unpaidSentence } from './fee';
 import { FakeRouter } from './fee-test-utils';
 import { WALLET_REASONS } from './wallet-reasons';
 
@@ -17,8 +11,8 @@ const ALL_KEYS = [
   'wallet_low',
   'limit_below_deposit',
   'budget_reached',
-  'not_allowlisted',
   'payment_failed',
+  'payment_unsupported',
   'no_payer',
   'fee_above_ceiling',
 ];
@@ -162,12 +156,12 @@ describe('unpaidSentence', () => {
       'EverVerb could not pay the routing fee (the router charges it, and this session cannot pay it). Free routing still works. Run `eververb doctor`.',
     payment_failed:
       'EverVerb could not pay the routing fee (the routing payment failed). Free routing still works. Run `eververb doctor`.',
+    payment_unsupported:
+      'EverVerb could not pay the routing fee (the router asks for a payment this version cannot make). Free routing still works. Nothing was signed or paid.',
     limit_below_deposit:
-      'EverVerb could not pay the routing fee (the per-call spend limit cannot cover the routing fee or its deposit). Free routing still works. Your balance is fine; this is the per-call limit. Ask your agent to raise it.',
+      'EverVerb could not pay the routing fee (the per-call limit does not cover the routing fee). Free routing still works. Your balance is fine; this is the per-call limit. Ask your agent to raise it.',
     budget_reached:
       "EverVerb could not pay the routing fee (today's remaining spend limit does not cover this call). Free routing still works. Your balance is fine, and adding funds would not help. The limit frees up as the 24 hours pass, or ask your agent to raise it.",
-    not_allowlisted:
-      'EverVerb could not pay the routing fee (allowlistCreators does not include the router). Free routing still works. Run `eververb doctor`.',
     fee_above_ceiling:
       'EverVerb could not pay the routing fee (the fee is higher than the fee quoted for this call). Free routing still works. Your usual tools still work.',
   };
@@ -181,12 +175,6 @@ describe('unpaidSentence', () => {
   it('says nothing for a deposit the background top-up has not made yet', () => {
     expect(unpaidSentence('topping_up')).toBeNull();
     expect(unpaidSentence('deposit_deferred')).toBeNull();
-  });
-
-  it('names the deposit and no fee in the deposit line', () => {
-    expect(depositSentence(CHANNEL_DEPOSIT_ATOMIC)).toBe(
-      'EverVerb set aside $0.05 for routing. It counts toward your spend limits.',
-    );
   });
 
   it('names a repair reason with the clause that keeps the passphrase out of chat', () => {

@@ -2182,7 +2182,7 @@ describe('a subagent', () => {
   /**
    * A SUBAGENT CANNOT REACH THE USER, so an offer it would need approval for
    * is not shown at all. The same evaluation `request` runs decides it: price
-   * cap, allowlist and session budget. The fixture's provider price is
+   * cap and session budget. The fixture's provider price is
    * 15000 atomic, paid to api.munition.io.
    */
   async function subagentOffer(): Promise<{ response: unknown; withheld?: true }> {
@@ -2194,10 +2194,6 @@ describe('a subagent', () => {
 
   it.each([
     ['above maxAutoSpend', { maxAutoSpend: '14999' }],
-    [
-      'to a host outside allowlistCreators',
-      { allowlistCreators: ['wolframalpha.x402.paysponge.com'] },
-    ],
     ['past the session budget', { sessionBudget: '20000' }],
   ])('is not offered a lookup %s', async (_label, over) => {
     await setConfig({ ...ROUTER_POLICY, ...over });
@@ -2219,15 +2215,15 @@ describe('a subagent', () => {
     );
   });
 
-  it.each([
-    ['at maxAutoSpend', { maxAutoSpend: '15000' }],
-    ['to an allowlisted host', { allowlistCreators: ['api.munition.io'] }],
-  ])('is offered a lookup that would auto-execute, %s', async (_label, over) => {
-    await setConfig({ ...ROUTER_POLICY, ...over });
-    const out = await subagentOffer();
-    expect(out.withheld).toBeUndefined();
-    expect(JSON.stringify(out.response)).toContain(HINT.slice(0, 40));
-  });
+  it.each([['at maxAutoSpend', { maxAutoSpend: '15000' }]])(
+    'is offered a lookup that would auto-execute, %s',
+    async (_label, over) => {
+      await setConfig({ ...ROUTER_POLICY, ...over });
+      const out = await subagentOffer();
+      expect(out.withheld).toBeUndefined();
+      expect(JSON.stringify(out.response)).toContain(HINT.slice(0, 40));
+    },
+  );
 
   /**
    * A SUBAGENT WHOSE DEFINITION LEAVES THE TOOL OUT is offered nothing and

@@ -1271,7 +1271,7 @@ describe('what the tool tells the model to send', () => {
       expect(SCOPE_RULE).not.toContain("the user's request verbatim");
       // The router quotes the fee; the only amount written here is this CLI's ceiling.
       expect(request.description).toContain(
-        'Routing fees and tool charges paid from the EverVerb balance follow the user’s spend limits. Routing top-ups count once, when sent.',
+        'Routing fees and tool charges paid from the EverVerb balance follow the user’s spend limits. Your limits cover the total of a call, the routing fee included.',
       );
     } finally {
       await client.close();

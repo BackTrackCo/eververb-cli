@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { toMoney } from '../lib/money';
-import { policyFix } from '../lib/spend-gate';
 import type { PlanAdmission, PlannedPayment } from '../lib/spend-plan';
 import { createQuote, type Quote } from '../lib/spend-quotes';
 import { resolveWalletProvider, type WalletProvider } from '../lib/wallet';
@@ -46,7 +45,7 @@ export type QuotedCall =
       input: Record<string, unknown>;
     }
   | { kind: 'call'; call: ProviderCall }
-  /** A routed operation's run: the EverVerb fee and the provider's allowed maximum,
+  /** A routed operation's run: the routing fee and the provider's allowed maximum,
    *  quoted together before either is paid. Nothing was sent to the router. */
   | {
       kind: 'operation';
@@ -252,9 +251,8 @@ export interface PlanStop {
 
 /**
  * WHY A PLAN DID NOT RUN, AND WHAT FOLLOWS. Over the automatic limits it is
- * kept as a quote, and the answer is the sentence and the approve call. A
- * payee outside `allowlistCreators` is the user's own hard rule, which no
- * approval clears. `alternative` is the smaller call the agent may make instead.
+ * kept as a quote, and the answer is the sentence and the approve call.
+ * `alternative` is the smaller call the agent may make instead.
  * A host that does not offer `approve` keeps no quote: nobody could run it.
  */
 export async function planStop(
@@ -264,14 +262,6 @@ export async function planStop(
   alternative?: string,
 ): Promise<PlanStop> {
   const or = alternative !== undefined ? `, or ${alternative}` : '';
-  if ('refused' in admission) {
-    return {
-      status: 'needs_approval',
-      reason: `${plan.sentence} ${admission.refused.message} ${policyFix('not_allowlisted', 'this host')}`,
-      extras: { nextStep: `Tell the user${or}; nothing was paid.` },
-      outcome: { status: 'needs_approval' },
-    };
-  }
   const why = whyAsked(admission.over);
   if (deps.approves !== true) {
     return {

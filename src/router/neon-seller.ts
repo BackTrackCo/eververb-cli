@@ -68,7 +68,7 @@ export type PaymentApproval = {
  * EVERY VOUCHER COUNTS AGAINST THE PERSON'S LIMITS, a pre-funded channel's too. A voucher spends
  * from money already in the channel, so no wallet payment shows it: without this the daily
  * budget never saw a call a funded channel paid. The call's ceiling is authorized (per-call
- * limit, daily budget, allowlist) before the voucher is signed, and what the seller charged is
+ * limit, daily budget) before the voucher is signed, and what the seller charged is
  * committed after. A ceiling that was sent and never answered stays committed in full.
  */
 /** How often a running call renews its own spend hold, at most. */
@@ -109,7 +109,7 @@ export class VoucherSpend {
     let approved = false;
     // THE TOOL PAYER'S RULE: a payment over the per-call limit or the day's budget is the
     // person's to approve, and their yes (a quote for this job) pays that one payment as an
-    // approved payment: the allowlist still applies, and it is recorded in the ledger as
+    // approved payment, recorded in the ledger as
     // approved spend, not in the automatic budget. The approval is spent before the payment is
     // created and given back where it is still refused, so it pays once.
     if (

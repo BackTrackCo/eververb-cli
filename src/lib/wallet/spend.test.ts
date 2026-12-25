@@ -19,7 +19,6 @@ function policy(over: Partial<SpendPolicy> = {}): SpendPolicy {
     maxAutoSpendAtomic: 1_000_000n,
     sessionBudgetAtomic: null, // disabled
 
-    allowlistCreators: [],
     ...over,
   };
 }
@@ -478,5 +477,102 @@ describe('renew', () => {
       expect.objectContaining({ id: a.reservationId, amountAtomic: '100', atMs: 1_300_000 }),
       expect.objectContaining({ id: b.reservationId, amountAtomic: '200', atMs: 1_000_000 }),
     ]);
+  });
+});
+
+describe('a payment drawn from a held plan', () => {
+  const PAYMENTS = [
+    { amountAtomic: 50_000n, creator: 'router.test' },
+    { amountAtomic: 100_000n, creator: 'router.test' },
+  ];
+  const budget = { sessionBudgetAtomic: 150_000n, maxAutoSpendAtomic: 150_000n };
+
+  async function held(over: Partial<SpendPolicy> = {}, now?: () => number) {
+    const auth = createLocalSpendAuthorizer({
+      dir,
+      policy: policy({ ...budget, ...over }),
+      ...(now !== undefined ? { now } : {}),
+    });
+    const plan = await auth.holdPlan(PAYMENTS);
+    if (!('ids' in plan)) throw new Error('not held');
+    return { auth, service: plan.ids[1]! };
+  }
+  const ledger = async () => JSON.parse(await readFile(spendLedgerPath(dir), 'utf8'));
+
+  it('replaces the hold with the live price, and frees the difference at once', async () => {
+    const { auth, service } = await held();
+    const drawn = await auth.authorize({
+      amountAtomic: 70_000n,
+      creator: 'service.test',
+      reservationId: service,
+      requestKey: 'k',
+    });
+    expect(drawn).toMatchObject({ decision: 'allow', reservationId: service });
+    expect((await ledger()).reservations).toEqual([
+      expect.objectContaining({ amountAtomic: '50000' }),
+      expect.objectContaining({ id: service, amountAtomic: '70000', requestKey: 'k' }),
+    ]);
+    const next = await auth.authorize({ amountAtomic: 30_000n, creator: 'other.test' });
+    expect(next.decision).toBe('allow');
+  });
+
+  it('does not count the limits again, though the person lowered them since', async () => {
+    const { service } = await held();
+    const lower = createLocalSpendAuthorizer({
+      dir,
+      policy: policy({ sessionBudgetAtomic: 0n, maxAutoSpendAtomic: 0n }),
+    });
+    const drawn = await lower.authorize({
+      amountAtomic: 100_000n,
+      creator: 'service.test',
+      reservationId: service,
+    });
+    expect(drawn.decision).toBe('allow');
+  });
+
+  it.each<[string, Partial<SpendPolicy>, bigint | undefined, bigint, string]>([
+    ['a price over --max-price', {}, 90_000n, 100_000n, 'price_cap_exceeded'],
+    ['a price over the held amount', {}, undefined, 100_001n, 'above_auto_spend'],
+  ])('removes the hold it denies for %s', async (_label, change, maxPrice, amount, reason) => {
+    const { service } = await held();
+    const auth = createLocalSpendAuthorizer({ dir, policy: policy({ ...budget, ...change }) });
+    const drawn = await auth.authorize({
+      amountAtomic: amount,
+      creator: 'service.test',
+      reservationId: service,
+      ...(maxPrice !== undefined ? { maxPriceAtomic: maxPrice } : {}),
+    });
+    expect(drawn).toMatchObject({ decision: 'deny', reason });
+    expect((await ledger()).reservations).toEqual([
+      expect.objectContaining({ amountAtomic: '50000' }),
+    ]);
+  });
+
+  it('denies a second identical request in flight, also with a hold', async () => {
+    const { auth, service } = await held({ sessionBudgetAtomic: null });
+    const second = await auth.holdPlan(PAYMENTS);
+    if (!('ids' in second)) throw new Error('not held');
+    const request = { amountAtomic: 70_000n, creator: 'service.test', requestKey: 'same' };
+    expect((await auth.authorize({ ...request, reservationId: service })).decision).toBe('allow');
+    const again = await auth.authorize({ ...request, reservationId: second.ids[1]! });
+    expect(again).toMatchObject({ decision: 'deny', reason: 'duplicate_in_flight' });
+    // Its own hold is free; the payment in flight keeps its reservation.
+    const ids = (await ledger()).reservations.map((r: { id: string }) => r.id);
+    expect(ids).toContain(service);
+    expect(ids).not.toContain(second.ids[1]);
+  });
+
+  it('checks the whole limits again once the hold has expired', async () => {
+    let now = 1_800_000_000_000;
+    const { auth, service } = await held({}, () => now);
+    now += 11 * 60_000;
+    const other = await auth.authorize({ amountAtomic: 100_000n, creator: 'other.test' });
+    await auth.commit(other.reservationId, 100_000n);
+    const late = await auth.authorize({
+      amountAtomic: 70_000n,
+      creator: 'service.test',
+      reservationId: service,
+    });
+    expect(late).toMatchObject({ decision: 'deny', reason: 'session_budget_exceeded' });
   });
 });

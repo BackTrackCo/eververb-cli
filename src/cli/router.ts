@@ -87,27 +87,35 @@ export function registerRouter(reg: Registration): void {
       unmark();
     });
 
-  leaf(INTEGRATION, 'request', 'run a routed operation from a script, or read one')
+  leaf(INTEGRATION, 'request', 'run a routed operation from a script, read one, or collect a job')
     .description(
-      "Run one routed operation, or read it. `--operation <id>` alone reads the input fields of the service a run uses, and the price, free. With `--input '<json>'` it runs the operation: the EverVerb routing fee is paid when the run is routed, then the provider, both under your spend limits and checked as one quote before either is paid. It prints the same result the request tool gives your agent (`status`, `operation`, `run`, the service's own result, `receipt`, `fullResultPath`) and exits 0 when fulfilled, 2 for an input the operation's service does not take, 3 when it was refused (over your limits, or not routed), 4 after a failure past a payment, 1 for any other failure. An exit 2 or 3 can follow a paid routing fee: `receipt` shows it. It never asks for approval: a run over your limits pays nothing and says what it would cost. The input goes to the service, not to the router, except the host of a URL in it.",
+      "Run one routed operation, or read it. `--operation <id>` alone reads the input fields of the service a run uses, and the price, free. With `--input '<json>'` it runs the operation: the EverVerb routing fee is paid when the run is routed, then the provider, both under your spend limits and checked as one quote before either is paid. It prints the same result the request tool gives your agent (`status`, `operation`, `run`, the service's own result, `receipt`, `fullResultPath`) and exits 0 for a fulfilled run or a read, 2 for an input the operation's service does not take, 3 when it was refused (over your limits, or not routed), 4 for a failure or no result past a payment (a job still running included), 1 for any other failure. `--job <id>` collects a running job's result and pays nothing more. An exit 2 or 3 can follow a paid routing fee: `receipt` shows it. It never asks for approval: a run over your limits pays nothing and says what it would cost. The input goes to the service, not to the router.",
     )
-    .requiredOption('--operation <id>', 'the operation to read or run')
+    .option('--operation <id>', 'the operation to read or run')
+    .option('--job <id>', 'a running job to collect; takes no other option')
     .option('--input <json>', 'the input fields, one JSON object; leave out to read the operation')
     .option('--choice <key>', 'one choice of an operation a person picks between')
     .addHelpText(
       'after',
       `
 Examples:
+  $ eververb request --job <id>
   $ eververb request --operation x-post-search
   $ eververb request --operation x-post-search --input '{"query":"x402 min_faves:50"}' --json
 `,
     )
     .action(async function (this: Command) {
       await runCommand('request', this, async (ctx) => {
-        const o = this.opts() as { operation: string; input?: string; choice?: string };
+        const o = this.opts() as {
+          operation?: string;
+          job?: string;
+          input?: string;
+          choice?: string;
+        };
         const { runRequestCommand } = await import('../router/operation-command');
         return runRequestCommand(ctx, {
-          operation: o.operation,
+          ...(o.operation !== undefined ? { operation: o.operation } : {}),
+          ...(o.job !== undefined ? { job: o.job } : {}),
           ...(o.input !== undefined ? { input: o.input } : {}),
           ...(o.choice !== undefined ? { choice: o.choice } : {}),
         });

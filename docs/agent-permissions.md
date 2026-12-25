@@ -35,20 +35,19 @@ Installation and the first task add no optional retention or second-host questio
 
 ## What bounds a payment
 
-| Control             | Default and meaning                                                                                                                                                                     |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sessionBudget`     | $5 automatic spending shared across chats. Resets 24 hours after its window starts, not on a new chat. Zero blocks automatic payments; `none` removes this ceiling.                     |
-| `maxAutoSpend`      | $1.00 by default for one call's total, including multiple takes or comparison options. Any non-negative USD amount with up to 6 decimal places; `0` blocks positive automatic payments. |
-| Wallet balance      | No payment can exceed available funds.                                                                                                                                                  |
-| `allowlistCreators` | Optional restriction on which hosts may be paid. It is separate from harness permission to call a tool.                                                                                 |
+| Control         | Default and meaning                                                                                                                                                                     |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessionBudget` | $5 automatic spending shared across chats. Resets 24 hours after its window starts, not on a new chat. Zero blocks automatic payments; `none` removes this ceiling.                     |
+| `maxAutoSpend`  | $1.00 by default for one call's total, including multiple takes or comparison options. Any non-negative USD amount with up to 6 decimal places; `0` blocks positive automatic payments. |
+| Wallet balance  | No payment can exceed available funds.                                                                                                                                                  |
 
 Ordinary spending defaults apply before any answer. Explicit amount flags replace the named ordinary spending limits. Existing zero, unlimited and custom settings are preserved. Project settings can only tighten routing/context sharing; they cannot change wallet spending limits.
 
 Changing global limits is a normal config write: the CLI does not distinguish a person from an agent. Your host's permissions and filesystem access protect those writes. Authorize limit changes deliberately; the request tool itself cannot raise them.
 
-EverVerb charges 5% of the estimated tool cost to route a paid run. A routing top-up can grow to cover the fee, up to your per-call limit and remaining daily budget. It counts toward automatic spending once. Fees paid from routing credit still respect your per-call limit and do not use daily funds a second time. Unused credit remains yours. [How a deposit is sized and counted →](./router-reference.md#routing-fee-and-deposit)
+EverVerb charges 5% of the estimated tool cost to route a paid run. Small routing fees come from a prepaid balance. EverVerb moves $0.05 from your wallet to it when it runs low. That money stays yours until a fee uses it, and only the fee counts toward your limits, together with the tool price. A limit of 0 stops the top-up, and the wallet must hold the service maximum before a fee is paid. Where the wallet balance cannot be read and the routing balance covers the fee, the fee is paid and the tool payment can still fail. `eververb refund` returns what is left. [How a deposit is sized →](./router-reference.md#routing-fee-and-deposit)
 
-A call over its automatic allowance pays nothing and returns `needs_approval`. Claude Code offers a host-enforced approval prompt for that exact quote; an approved call is manual spending outside the automatic budget, still bounded by the balance, and does not change your limits. A routing top-up it needs still counts toward your automatic limits, and can stop it. Codex and other hosts without that prompt refuse the call.
+A call over its automatic allowance pays nothing and returns `needs_approval`. Claude Code offers a host-enforced approval prompt for that exact quote; an approved call is manual spending outside the automatic budget, still bounded by the balance, and does not change your limits. Codex and other hosts without that prompt refuse the call.
 
 `eververb pay <url>` is a separate, user-consented payment path. It requires consent for every positive payment and does not use the automatic limits. It must never be an agent's workaround for a refused router call. [Direct-payment contract →](./router-reference.md#direct-payments)
 

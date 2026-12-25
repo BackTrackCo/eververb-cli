@@ -245,7 +245,8 @@ describe('Codex automatic hooks', () => {
           });
           await server.run(await handler('PreToolUse', 'webrun'), codexEvent('native'));
           expect(fake.deposits).toBe(1);
-          expect((await readSpendSummary(dir))?.committedAtomic).toBe('50000');
+          // Only the two fees count, not the deposit that pays them.
+          expect((await readSpendSummary(dir))?.committedAtomic).toBe('6000');
         } else {
           // A balance read that fails before a deposit is no fault
           // (balance_unreadable): no unpaid notice is said to the person. The
@@ -253,7 +254,11 @@ describe('Codex automatic hooks', () => {
           expect(out?.systemMessage ?? '').not.toContain('could not pay');
           expect(out?.systemMessage).toContain(TERMS_CHANGED_SENTENCE);
           expect(fake.paidRequests()).toBe(0);
-          expect(await readSpendSummary(dir)).toBeNull();
+          // The fee's authorization is given back: nothing counted, nothing held.
+          expect(await readSpendSummary(dir)).toMatchObject({
+            committedAtomic: '0',
+            reservations: [],
+          });
         }
         expect(rpcCalls).toEqual(routes ? [DEFAULT_RPC_URL, FALLBACK_RPC_URLS[0]] : [rpcUrl]);
       } finally {
@@ -277,8 +282,9 @@ describe('Codex automatic hooks', () => {
           hookEventName: 'UserPromptSubmit',
           additionalContext: expect.stringContaining('mcp__router__request'),
         },
-        systemMessage: expect.stringContaining('set aside $0.05 for routing'),
       });
+      // A top-up is not spending, so nothing says it happened.
+      expect(JSON.stringify(prompt)).not.toContain('set aside');
       const native = await server.run(await handler('PreToolUse', 'webrun'), codexEvent('native'));
       expect(native).toMatchObject({
         hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' },
@@ -302,8 +308,8 @@ describe('Codex automatic hooks', () => {
         'POST /api/x402-router unpaid',
       ]);
       expect(fake.depositedOn).toEqual(['warm']);
-      // The deposit counts against the daily budget, as an MCP lookup's does.
-      expect((await readSpendSummary(dir))?.committedAtomic).toBe('50000');
+      // Each fee counts against the daily budget, as an MCP lookup's does.
+      expect((await readSpendSummary(dir))?.committedAtomic).toBe('6000');
     } finally {
       await server.close();
     }

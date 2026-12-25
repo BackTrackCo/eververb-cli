@@ -9,7 +9,7 @@ import { balanceReader, lowBalance } from '../commands/balance';
 import { describeRules, summarizeRule } from '../commands/config-readback';
 import { dollars } from '../commands/fund-watch';
 import { channelCredit, routingSpent } from './channel-credit';
-import { ROUTING_DEPOSIT_KEY, SUGGESTED_FUND_USD } from './fee';
+import { ROUTING_DEPOSIT_KEY, ROUTING_FEE_KEY, SUGGESTED_FUND_USD } from './fee';
 import { cachedIdentities, labelOf, type Identities } from './identities';
 import {
   NO_MODEL_REFUNDS,
@@ -39,9 +39,9 @@ import { BUILT_IN_SOURCE, type Target } from './settings-wire';
  *
  * IT READS `spend.json` FOR TODAY, NOT THE BACKEND. The rolling window, the
  * committed total and the reservations still open are the local truth about
- * money. A routing deposit is not a lookup: `--json` keeps it apart from what
- * lookups cost, with what the channel still holds. It still counts toward the
- * daily limit, like any automatic payment.
+ * money. A routing fee is not a lookup: `--json` keeps the fees apart from what
+ * lookups cost. A routing deposit counts toward no limit; one an older build
+ * counted is kept apart too, until its window ends.
  */
 
 export interface StatusDeps {
@@ -257,11 +257,16 @@ export async function runRouterStatus(
       ? settingsPhrases(power.router, identities)
       : ({ status: 'invalid' } as const);
   const automaticAtomic = ledger === null ? 0n : spentOf(ledger);
-  const depositedAtomic = (ledger?.exposures ?? [])
-    .filter((e) => e.nonce.startsWith(ROUTING_DEPOSIT_KEY))
-    .reduce((sum, e) => sum + BigInt(e.amountAtomic), 0n);
+  const countedUnder = (key: string) =>
+    (ledger?.exposures ?? [])
+      .filter((e) => e.nonce.startsWith(key))
+      .reduce((sum, e) => sum + BigInt(e.amountAtomic), 0n);
+  const feesAtomic = countedUnder(ROUTING_FEE_KEY);
+  // Deposits an older build counted stay counted until their window ends.
+  const depositedAtomic = countedUnder(ROUTING_DEPOSIT_KEY);
   // Never below zero, whatever an older ledger holds.
-  const lookupsAtomic = committedAtomic > depositedAtomic ? committedAtomic - depositedAtomic : 0n;
+  const routingAtomic = feesAtomic + depositedAtomic;
+  const lookupsAtomic = committedAtomic > routingAtomic ? committedAtomic - routingAtomic : 0n;
   const [creditAtomic, spentAtomic, wallet, modelRoutingCreditAtomic] = await Promise.all([
     (deps.routingCredit ?? walletRoutingCredit)(ctx),
     (deps.routingSpent ?? walletRoutingSpent)(ctx),
@@ -291,6 +296,7 @@ export async function runRouterStatus(
       startedAtMs: ledger?.windowStartMs ?? null,
       committed: toMoney(committedAtomic.toString()),
       lookups: toMoney(lookupsAtomic.toString()),
+      routingFees: toMoney(feesAtomic.toString()),
       routingDeposits: toMoney(depositedAtomic.toString()),
       automaticExposure: toMoney(automaticAtomic.toString()),
       reserved: toMoney(reservedAtomic.toString()),

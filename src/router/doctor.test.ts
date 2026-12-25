@@ -150,20 +150,14 @@ describe('routingFeeRow', () => {
     [
       'limit_below_deposit',
       routing(READY, { depositRefusal: 'limit_below_deposit' }),
-      'the per-call spend limit cannot cover the routing fee or its deposit',
-      'Choose an amount that covers the routing fee or its deposit with `eververb config set maxAutoSpend <usd>`.',
+      'the per-call limit does not cover the routing fee',
+      'Choose an amount that covers the routing fee with `eververb config set maxAutoSpend <usd>`.',
     ],
     [
       'budget_reached',
       routing(READY, { feeRefusal: 'budget_reached' }),
       "today's remaining spend limit does not cover this call",
       'Room comes back when the daily budget resets, or raise it with `eververb config set sessionBudget <usd>`.',
-    ],
-    [
-      'not_allowlisted',
-      routing(READY, { feeRefusal: 'not_allowlisted' }),
-      'allowlistCreators does not include the router',
-      'Add tenjin.sh to allowlistCreators, or clear the allowlist.',
     ],
   ])('names %s in today’s words and fix', (_why, verdict, detail, fix) => {
     expect(routingFeeRow({ canPayRouting: verdict }, 'tenjin.sh')).toEqual({

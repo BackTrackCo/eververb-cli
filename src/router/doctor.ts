@@ -1318,10 +1318,9 @@ export function routingFeeRow(
   const fixes: Record<string, string> = {
     no_wallet: `Run \`eververb wallet create\`, then \`eververb fund ${SUGGESTED_FUND_USD}\`.`,
     limit_below_deposit:
-      'Choose an amount that covers the routing fee or its deposit with `eververb config set maxAutoSpend <usd>`.',
+      'Choose an amount that covers the routing fee with `eververb config set maxAutoSpend <usd>`.',
     budget_reached:
       'Room comes back when the daily budget resets, or raise it with `eververb config set sessionBudget <usd>`.',
-    not_allowlisted: `Add ${host} to allowlistCreators, or clear the allowlist.`,
   };
   return {
     name,

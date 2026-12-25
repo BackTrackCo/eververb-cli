@@ -54,7 +54,7 @@ export function limitsUsd(limits: RouterLimits): { maxAutoSpend: string; session
 }
 
 /** The fee terms shown with the spending-limit question. */
-export const ROUTING_FEE_TERMS = `EverVerb adds a ${ROUTING_FEE_PERCENT}% routing fee to the estimated tool cost. Tool use is billed separately. Routing top-ups count toward your limits.`;
+export const ROUTING_FEE_TERMS = `EverVerb adds a ${ROUTING_FEE_PERCENT}% routing fee to the estimated tool cost. Your limits cover the tool and the fee together.`;
 
 const DEFAULTS_USD = limitsUsd(ROUTER_DEFAULTS);
 
@@ -62,9 +62,9 @@ const DEFAULTS_USD = limitsUsd(ROUTER_DEFAULTS);
 export const SPEND_QUESTION =
   'EverVerb pays for tools from a balance you add. Your card is charged only when you add funds. Nothing renews. How much can your agent spend from its balance?';
 
-/** What the defaults are: ceilings on the balance, not charges. */
+/** What the defaults are: limits on the balance, not charges. */
 export const DEFAULTS_HINT =
-  'Ceilings on what you add, not charges. A day starts at your first paid call.';
+  'Your agent asks you above these amounts. A day starts at your first paid call.';
 
 /** The recommended answer: the defaults, as amounts. */
 export const DEFAULTS_LABEL = `Up to $${DEFAULTS_USD.maxAutoSpend} a call and $${DEFAULTS_USD.sessionBudget} a day`;

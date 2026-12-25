@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createPublicClient, http, type TypedDataDefinition } from 'viem';
 import { x402Client, x402HTTPClient } from '@x402/core/client';
+import { decodePaymentResponseHeader } from '@x402/core/http';
 import type { PaymentRequirements } from '@x402/core/types';
 import { toClientEvmSigner, type ClientEvmSigner } from '@x402/evm';
 import {
@@ -11,12 +12,11 @@ import { FileClientChannelStorage } from '@x402/evm/batch-settlement/client/file
 import { wrapFetchWithPayment } from '@x402/fetch';
 import { httpRequest, type HttpRequestOptions, type HttpResult } from '../lib/http';
 import type { SpendPolicy } from '../lib/policy';
-import { readSpendSummary, spentOf } from '../lib/spend-ledger';
 import { paymentShortOfFunds, reasonCode } from '../lib/payment-failure';
 import { releaseUnchargedExposure, type SpendAuthorizer } from '../lib/wallet/spend';
 import type { EverVerbSigner } from '../lib/wallet/provider';
 import { classifyUnlockError, DEFINITE_UNLOCK, type UnlockReason } from '../lib/wallet-unlock';
-import { channelCredit } from './channel-credit';
+import { channelCredit, refundedSinceLastFee } from './channel-credit';
 import {
   modelChannelDir,
   modelChannelLane,
@@ -34,6 +34,7 @@ import {
   isUnreachable,
   isWarmAnswer,
   PAYMENT_FAILED,
+  PAYMENT_UNSUPPORTED,
   DEADLINE_AFTER_PAYMENT_SENT,
   ROUTE_PAID_PATH,
   RouteSkipped,
@@ -44,15 +45,17 @@ import {
 import { isDefiniteBlock, type SignVerdict } from './eligibility';
 import { DEPOSIT_GATE_TIMEOUT_MS, GATE_TIMEOUT_MS } from './gate';
 import {
+  CHANNEL_DEPOSIT_ATOMIC,
   FEE_ABOVE_CEILING,
   feeRefusal,
-  routingDepositRoom,
   LEGACY_ROUTING_QUOTE_ATOMIC,
   payerDir,
   refusedWhy,
   ROUTING_DEPOSIT_KEY,
+  ROUTING_FEE_KEY,
   MODEL_ROUTING_FEE_CEILING_ATOMIC,
   routingDepositAtomic,
+  type RunFee,
 } from './fee';
 import type { Harness } from './names';
 import {
@@ -79,7 +82,7 @@ export class LocalSendBlocked extends Error {
 /**
  * THE ROUTING FEE, PAID THE WAY THE SDK'S OWN CLIENT PAYS. It runs inside
  * `eververb mcp`, never in a hook. The user approved it with the automatic spend
- * limits at install, and every deposit counts against them.
+ * limits at install, and every fee counts against them.
  *
  * The shape is the x402 guide's "MCP server with x402": a local stdio MCP
  * server whose tool calls an HTTP API through `wrapFetchWithPayment` over an
@@ -110,29 +113,30 @@ export class LocalSendBlocked extends Error {
  *   `warm` call to the paid route, which the server answers in code and
  *   settles at $0, carries the deposit the stock SDK adds to it. The top-up
  *   starts when `eververb mcp` starts on a channel that cannot cover a fee (a
- *   new one included), after a voucher leaves it low, and when the fixed
- *   quote needs a deposit. A call that meets one in flight in this
- *   process asks the router without a payment first: a free answer returns
- *   at once, while a 402 waits inside its own budget. A different price
- *   or a run with service payments deposits inline to preserve the run's budget.
- *   A router that answers `warm` with anything but its answer (an older
+ *   new one included), after a voucher leaves it low (a run's once its
+ *   services are paid), and when the fixed quote needs a deposit; never under
+ *   a spend limit of 0. A call that meets one in flight in this process asks
+ *   the router without a payment first: a free answer returns at once, while a
+ *   402 waits inside its own budget. A different price, or a run, deposits
+ *   inline. A router that answers `warm` with anything but its answer (an older
  *   server) has no form: for
  *   {@link WARM_ABSENT_MS} a deposit rides the next paid call, as it did
  *   before, and that call gets {@link DEPOSIT_GATE_TIMEOUT_MS}.
- * - A DEPOSIT IS AN AUTOMATIC PAYMENT. The SDK's `depositStrategy` sizes it
- *   (the SDK target, bounded by {@link routingDepositAtomic} using a
- *   deposit-only balance read, a $0.01 target below $0.10 liquid and at least a $0.01
- *   liquid reserve) and reserves it through the local spend authorizer,
- *   so it counts against the per-call
- *   limit, the rolling daily budget and the creator allowlist like any other;
- *   it counts from the moment it is sent, and only an answered 4xx or 5xx
- *   gives it back. The deposit is the spend: each fee
- *   paid from it gets only the per-payment checks (the per-call limit, the
- *   allowlist, an explicit zero daily limit) and never counts again.
- * - A DEPOSIT MAKES ONE BALANCE LOOKUP, bounded by the call deadline.
- *   Ordinary vouchers make no balance read. An inline deposit for a dear
- *   quote or a router without `warm` does. The facilitator still checks
- *   funds. A 402 that `paymentShortOfFunds` reads as low funds (a reason
+ * - THE FEE IS THE SPEND, NOT THE DEPOSIT. A deposit is still the user's money,
+ *   so it writes nothing to the spend ledger. The SDK's `depositStrategy` sizes
+ *   it: $0.05 ({@link routingDepositAtomic}: $0.01 below $0.10 liquid, more
+ *   only when a fee needs more, keeping one cent, or a run's service total, in
+ *   the wallet). Each fee counts from the moment it is sent, against the
+ *   per-call limit and the rolling daily budget. A run's
+ *   plan, or a person's yes, already passed both limits, so its fee draws the
+ *   plan's hold; a paid call with no plan is authorized as one automatic
+ *   payment. An answer that proves no fee was taken (a 4xx or 5xx, a
+ *   settlement of $0 or none, a local refusal) gives it back, unless an earlier
+ *   send of the run is still unanswered.
+ * - ONE BALANCE LOOKUP, bounded by the call deadline: for a deposit, and before
+ *   the fee of a run with a service to pay, so a wallet that cannot pay the
+ *   service pays no fee. Other vouchers make no balance read. The facilitator
+ *   still checks funds. A 402 that `paymentShortOfFunds` reads as low funds (a reason
  *   code of `insufficient_funds`, `invalid_exact_evm_insufficient_funds`, or
  *   one ending in `insufficient_balance`) skips the call as `wallet_low`,
  *   with no retry.
@@ -143,7 +147,7 @@ export class LocalSendBlocked extends Error {
  *   {@link TOP_UP_TIMEOUT_MS}. A payment already sent when the time runs out
  *   is not cut: the call returns, and the request finishes in the background
  *   ({@link DETACHED_CEILING_MS} at most) so the SDK's channel records it; a
- *   deposit in it was counted in the spend ledger when it was sent.
+ *   fee in it was counted in the spend ledger when it was sent.
  * - A CALL THIS CANNOT PAY (a refusal above, a failed or refused payment, a
  *   server error) throws `RouteSkipped` with the reason, and the caller skips
  *   it: the native tool runs, with no second request. The server is asked
@@ -168,6 +172,9 @@ export class LocalSendBlocked extends Error {
  * Left upstream, as cent-level papercuts: the SDK exports `ErrChannelBusy`
  * only from its server entry, and its fetch wrapper rewraps a hook's error as
  * a plain `Error`, so the reason rides on the call instead.
+ *
+ * A model lane (a subagent's inference) keeps its own rule: there the deposit
+ * is the automatic payment, counted when sent, and its fees do not count again.
  */
 
 /** The sign verdict before any unlock has settled, or while one runs over a stale block. */
@@ -325,7 +332,6 @@ const ROUTING_BLOCKED: ReadonlySet<string> = new Set([
   'wallet_low',
   'limit_below_deposit',
   'budget_reached',
-  'not_allowlisted',
   FEE_ABOVE_CEILING,
 ]);
 
@@ -356,7 +362,46 @@ interface Channel {
   http: x402HTTPClient;
 }
 
-/** A deposit the strategy reserved, and how far its paid request got. */
+/** Where the fee of one run, or of one call with no plan, stands against the limits. */
+interface FeeCount {
+  /** The ledger key its exposure is counted under. */
+  key: string;
+  counted: boolean;
+  /** A send of it was charged, or got no answer: nothing a later send is told
+   *  takes it back. */
+  kept: boolean;
+}
+
+/** The authorization of a fee with no plan, kept until its send counts it, over
+ *  every attempt of one call: a top-up in between must not free its room. */
+interface FeeHold {
+  hold?: { authorizer: SpendAuthorizer; reservationId: string | undefined; amountAtomic: bigint };
+}
+
+const feeCount = (run: string): FeeCount => ({
+  key: `${ROUTING_FEE_KEY}${run}`,
+  counted: false,
+  kept: false,
+});
+
+/**
+ * Whether an answer to a signed payment proves that no fee was taken: an error
+ * status settles nothing, and neither does a success with no settlement or
+ * with a charge of 0.
+ */
+function tookNoFee(response: Response): boolean {
+  if (response.status >= 400) return true;
+  if (!response.ok) return false;
+  const header = response.headers.get('PAYMENT-RESPONSE');
+  if (header === null) return true;
+  try {
+    return decodePaymentResponseHeader(header).extra?.['chargedAmount'] === '0';
+  } catch {
+    return false;
+  }
+}
+
+/** A model lane's deposit the strategy reserved, and how far its paid request got. */
 interface Deposit {
   authorizer: SpendAuthorizer;
   reservationId: string | undefined;
@@ -393,6 +438,16 @@ interface Call {
   approved?: true;
   /** The service payments that follow this fee, at their quoted maxima. */
   serviceAtomic?: bigint;
+  /** The run this fee belongs to; absent for a paid call with no plan. */
+  fee?: RunFee;
+  /** A tool call's fee against the limits; a `warm` call has none. */
+  count?: FeeCount;
+  /** A fee with no plan: the authorization its send counts. */
+  held?: FeeHold;
+  /** The wallet's USDC, once read. */
+  balance?: bigint;
+  /** The call's budget was lengthened for a deposit. */
+  extended?: boolean;
   /** Whether a request carrying a payment went out. */
   paid: boolean;
   /** A non-warm signed routing payment completed successfully. */
@@ -476,8 +531,6 @@ export class RoutingPayer {
     count: number;
     until: number;
   } | null = null;
-  /** What settled top-ups deposited that no leg has said yet. */
-  private toppedUp = 0n;
   /** Background work a test or a shutdown can wait out ({@link idle}). */
   private pending: Promise<unknown> = Promise.resolve();
 
@@ -529,13 +582,17 @@ export class RoutingPayer {
     limitAtomic?: bigint,
     approved = false,
     serviceAtomic = 0n,
+    fee?: RunFee,
   ): DecisionRoute {
     // Only a named fee can be approved: no limit, nothing approved.
     const limits = {
       ...(limitAtomic !== undefined ? { limitAtomic } : {}),
       ...(approved && limitAtomic !== undefined ? { approved: true as const } : {}),
       ...(serviceAtomic > 0n ? { serviceAtomic } : {}),
+      ...(fee !== undefined ? { fee } : {}),
     };
+    // ONE COUNT FOR A RUN: its caller may send it a second time on this route.
+    const runCount = fee === undefined ? undefined : feeCount(fee.run);
     const calls: Call[] = [];
     const route = new URL(this.deps.modelLane?.path ?? ROUTE_PAID_PATH, baseUrl);
     return {
@@ -588,17 +645,28 @@ export class RoutingPayer {
             });
           }
           if (response.status !== 402) return response;
+          // No top-up can make a payment this client cannot, so none is waited for.
+          if (
+            !this.deps.modelLane &&
+            !chosenOffer(offersFromHeader(headers?.get('payment-required')))
+          ) {
+            this.note(PAYMENT_UNSUPPORTED, call, sent);
+            this.reportRouting(PAYMENT_UNSUPPORTED);
+            throw new RouteSkipped(PAYMENT_UNSUPPORTED, { answered: true });
+          }
           // Its bounded body and exact headers become the SDK's first answer
           // after the top-up, without asking or charging this prompt twice.
           firstChallenge = new Response(response.text, { status: 402, headers });
         }
+        const held: FeeHold = {};
+        const counted = { ...limits, count: runCount ?? feeCount(randomUUID()), held };
         const once = () =>
           this.turn(
             () => {
               const first = firstChallenge;
               firstChallenge = undefined;
               return this.noted(sent, () =>
-                this.pay(url, options, until, calls, false, first, limits),
+                this.pay(url, options, until, calls, false, first, counted),
               );
             },
             until,
@@ -614,37 +682,51 @@ export class RoutingPayer {
             ...(firstChallenge !== undefined ? { answered: true } : {}),
           });
         }
+        const attempt = async () => {
+          try {
+            return await once();
+          } catch (err) {
+            // ITS OWN SDK ASKED FOR A DEPOSIT, which only the top-up makes: once
+            // that lands, the call is made once more, as a voucher. The top-up's
+            // refusal is this call's reason too (a low wallet, a failed payment;
+            // contention or an unavailable router, no fault), as a skip of its
+            // own: never the top-up's transport failure, since this call reached
+            // the router (its 402 asked for the deposit), which each skip says.
+            // A payment still out is on its way, and stays deferred.
+            const flight = this.lastTopUp;
+            if (!(err instanceof RouteSkipped) || err.why !== DEPOSIT_DEFERRED || flight === null) {
+              throw err;
+            }
+            const answered = { answered: err.answered };
+            const outcome = await this.waitForTopUp(flight, until, sent);
+            if (outcome === null) throw new RouteSkipped(TOPPING_UP, answered);
+            if (outcome.status === 'refused' && outcome.skip.why !== DEADLINE_AFTER_PAYMENT_SENT) {
+              const { quotedAtomic } = outcome.skip;
+              throw new RouteSkipped(outcome.skip.why, {
+                ...answered,
+                ...(quotedAtomic !== undefined ? { quotedAtomic } : {}),
+              });
+            }
+            if (outcome.status !== 'done' && outcome.status !== 'absent') throw err;
+            return await once();
+          }
+        };
         try {
-          return await once();
-        } catch (err) {
-          // ITS OWN SDK ASKED FOR A DEPOSIT, which only the top-up makes: once
-          // that lands, the call is made once more, as a voucher. The top-up's
-          // refusal is this call's reason too (a low wallet, a failed payment;
-          // contention or an unavailable router, no fault), as a skip of its
-          // own: never the top-up's transport failure, since this call reached
-          // the router (its 402 asked for the deposit), which each skip says.
-          // A payment still out is on its way, and stays deferred.
-          const flight = this.lastTopUp;
-          if (!(err instanceof RouteSkipped) || err.why !== DEPOSIT_DEFERRED || flight === null) {
-            throw err;
-          }
-          const answered = { answered: err.answered };
-          const outcome = await this.waitForTopUp(flight, until, sent);
-          if (outcome === null) throw new RouteSkipped(TOPPING_UP, answered);
-          if (outcome.status === 'refused' && outcome.skip.why !== DEADLINE_AFTER_PAYMENT_SENT) {
-            const { quotedAtomic } = outcome.skip;
-            throw new RouteSkipped(outcome.skip.why, {
-              ...answered,
-              ...(quotedAtomic !== undefined ? { quotedAtomic } : {}),
-            });
-          }
-          if (outcome.status !== 'done' && outcome.status !== 'absent') throw err;
-          return await once();
+          return await attempt();
+        } finally {
+          // A fee authorized and never sent is free again. Sending it consumed the hold.
+          await held.hold?.authorizer
+            .release(held.hold.reservationId)
+            .catch((err: unknown) => this.ledgerWarn(err));
         }
       },
-      deposited: () => settledIn(calls),
-      toppedUp: () => this.takeToppedUp(),
+      refill: () => {
+        const last = [...calls].reverse().find((call) => call.paidAnswer === true);
+        // A call that funded its own shortfall starts no second deposit.
+        if (last !== undefined && last.deposit !== true) this.track(this.refillIfLow(last));
+      },
       paid: () => calls.at(-1)?.paidAnswer === true,
+      landed: () => this.tail,
       authorized: () => {
         const last = calls.at(-1);
         return last?.paid === true ? (last.quoted ?? 0n) : 0n;
@@ -666,6 +748,8 @@ export class RoutingPayer {
     if (memo?.verdict.status !== 'ready' || memo.address === undefined) return;
     const credit = await channelCredit(this.deps.dataDir, memo.address).catch(() => null);
     if (credit === null || credit >= LEGACY_ROUTING_QUOTE_ATOMIC) return;
+    // A refund took the money back: it stays back until a paid call.
+    if (await refundedSinceLastFee(this.deps.dataDir, memo.address).catch(() => false)) return;
     await this.topUpWhenDue(new URL(ROUTE_PAID_PATH, baseUrl).toString(), memo.address);
   }
 
@@ -866,7 +950,10 @@ export class RoutingPayer {
     calls: Call[],
     carrier = false,
     firstChallenge?: Response,
-    limits: Pick<Call, 'limitAtomic' | 'approved' | 'serviceAtomic'> = {},
+    limits: Pick<
+      Call,
+      'limitAtomic' | 'approved' | 'serviceAtomic' | 'fee' | 'count' | 'held'
+    > = {},
   ): Promise<HttpResult> {
     if (until - this.now() <= 0) throw new RouteSkipped('busy');
     const call: Call = {
@@ -879,7 +966,7 @@ export class RoutingPayer {
       deposits: [],
       ...limits,
     };
-    // The route's own record, which its `deposited` reads once the call ends.
+    // The route's own record, which `paid` and `refill` read once the call ends.
     calls.push(call);
     const base = options.fetchImpl ?? this.deps.fetchImpl ?? fetch;
     const hookBody = options.jsonBody;
@@ -906,6 +993,7 @@ export class RoutingPayer {
       firstChallenge = undefined;
       call.answered = true;
       if (asked.status !== 402) return asked;
+      let policy: SpendPolicy;
       try {
         // Even a voucher against existing credit must pass the current fee
         // checks before unlocking. A free response never reaches this point.
@@ -915,29 +1003,36 @@ export class RoutingPayer {
           lane && modelChannelLane(lane.path) === 'model-inference'
             ? modelOffer(offers, lane.ceilingAtomic)
             : chosenOffer(offers);
-        if (!offer) throw new RouteSkipped(PAYMENT_FAILED);
+        if (!offer) throw new RouteSkipped(lane ? PAYMENT_FAILED : PAYMENT_UNSUPPORTED);
         const quoted = BigInt(offer.amount);
         call.quoted = quoted;
         const limit = this.paymentCeiling();
         if (limit !== undefined && quoted > limit) throw new RouteSkipped(FEE_ABOVE_CEILING);
-        const policy = await this.deps.policy();
-        const refused = feeRefusal(policy, call.host, quoted, call.approved === true);
-        if (refused !== null) throw new RouteSkipped(refused);
-        // A startup top-up can finish after admission. Even a voucher that
-        // needs no deposit must leave the run able to pay its services.
-        if (call.serviceAtomic !== undefined && !call.approved) {
-          await this.depositBudget(call, policy);
-        }
+        policy = await this.deps.policy();
+        // A tool's fee with no plan and no yes meets both limits here, before
+        // the unlock. A run's plan or a person already passed them, a `warm`
+        // call is charged nothing, and a model lane counts its deposits.
+        const planned = call.fee !== undefined || call.approved === true || call.carrier === true;
+        if (lane || planned) {
+          const refused = feeRefusal(
+            policy,
+            call.host,
+            quoted,
+            call.approved === true || (!lane && planned),
+          );
+          if (refused !== null) throw new RouteSkipped(refused);
+        } else await this.holdFee(call, policy, quoted);
         call.channel = this.channelFor(await this.signer(call));
+        if (!lane && call.serviceAtomic !== undefined) await this.checkWallet(call, quoted);
         // Paid calls are serialized. Refresh the cached client's atomic cap
-        // even when the wallet is unchanged. A manual approval covers this
-        // quote only, and any new deposit still needs automatic approval.
+        // even when the wallet is unchanged. A tool's quote is above the
+        // per-call limit only where a plan or a person let it through.
         const automatic = policy.maxAutoSpendAtomic;
         const cap = lane
           ? modelChannelLane(lane.path) === 'model-inference'
             ? 1_000_000n
             : MODEL_ROUTING_FEE_CEILING_ATOMIC
-          : call.approved && quoted > automatic
+          : quoted > automatic
             ? quoted
             : automatic;
         call.channel.client.setSpendControls({
@@ -959,11 +1054,22 @@ export class RoutingPayer {
           return first;
         }
         const deposit = paying ? call.deposits.find((d) => d.state === 'signed') : undefined;
+        const count = paying && !this.deps.modelLane ? call.count : undefined;
         const previouslyPaid = call.paid;
         if (paying) call.paid = true;
-        // FAIL CLOSED: the deposit counts from the moment it is sent, so a lost
-        // answer or a process killed mid-call leaves it counted.
+        // FAIL CLOSED: a fee, or a model lane's deposit, counts from the moment
+        // it is sent, so a lost answer or a process killed mid-call leaves it
+        // counted. A ledger that cannot take the write stops the request.
         if (deposit !== undefined) await this.commitDeposit(deposit);
+        if (count !== undefined && !count.counted) {
+          try {
+            await this.countFee(call, count, policy);
+          } catch (error) {
+            call.paid = previouslyPaid;
+            this.ledgerWarn(error);
+            throw error;
+          }
+        }
         let response: Response;
         try {
           response = await base(request, { signal });
@@ -973,13 +1079,16 @@ export class RoutingPayer {
           if (error instanceof LocalSendBlocked) {
             call.paid = previouslyPaid;
             if (deposit !== undefined) await this.releaseDeposit(deposit);
-          }
+            if (count !== undefined) await this.uncountFee(count);
+          } else if (count !== undefined) count.kept = true;
           throw error;
         }
         // Only an answered error proves it did not settle: the server settles
         // nothing on a 4xx or 5xx.
         if (deposit !== undefined && response.status >= 400) await this.releaseDeposit(deposit);
         else if (deposit !== undefined) deposit.state = 'settled';
+        if (count !== undefined && tookNoFee(response)) await this.uncountFee(count);
+        else if (count !== undefined) count.kept = true;
         return response;
       };
       return wrapFetchWithPayment(watched, call.channel.http)(request);
@@ -1048,8 +1157,92 @@ export class RoutingPayer {
     return response;
   }
 
+  /** A FEE WITH NO PLAN is one automatic payment to the router, reserved
+   *  under the ledger lock before anything is signed. */
+  private async holdFee(call: Call, policy: SpendPolicy, quoted: bigint): Promise<void> {
+    const held = call.held;
+    const earlier = held?.hold;
+    if (earlier !== undefined) {
+      // An attempt of this call already holds the room. The rules saved now
+      // still apply to it.
+      if (earlier.amountAtomic === quoted) {
+        const refused = feeRefusal(policy, call.host, quoted);
+        if (refused !== null) this.refuse(refused);
+        return;
+      }
+      await earlier.authorizer.release(earlier.reservationId);
+      delete held!.hold;
+    }
+    const authorizer = this.deps.authorizer(policy);
+    const auth = await authorizer.authorize({
+      mode: 'automatic',
+      amountAtomic: quoted,
+      creator: call.host,
+    });
+    if (auth.decision !== 'allow') {
+      await authorizer.release(auth.reservationId);
+      this.refuse(refusedWhy(auth.reason));
+    }
+    if (held !== undefined) {
+      held.hold = { authorizer, reservationId: auth.reservationId, amountAtomic: quoted };
+    }
+  }
+
+  /** The quoted fee, counted as it is sent: it replaces the hold made for it,
+   *  and is recorded even where that hold has expired. */
+  private async countFee(call: Call, count: FeeCount, policy: SpendPolicy): Promise<void> {
+    const hold = call.held?.hold;
+    const authorizer = hold?.authorizer ?? this.deps.authorizer(policy);
+    await authorizer.commit(call.fee?.reservationId ?? hold?.reservationId, call.quoted!, {
+      exposureAtomic: call.quoted!,
+      mode: call.approved === true ? 'manual' : 'automatic',
+      nonce: count.key,
+    });
+    if (call.held !== undefined) delete call.held.hold;
+    count.counted = true;
+  }
+
+  /** Take back a fee an answer proved was not taken, unless an earlier send of
+   *  it was charged or got no answer: this answer says nothing about that one. */
+  private async uncountFee(count: FeeCount): Promise<void> {
+    if (!count.counted || count.kept) return;
+    const released = await releaseUnchargedExposure(this.deps.dataDir, count.key, {
+      now: () => this.now(),
+    });
+    if (released === null) this.ledgerWarn(new Error('the refused fee stays counted'));
+    else count.counted = false;
+  }
+
   /**
-   * EACH RESERVED DEPOSIT ENDS IN THE LEDGER. It is committed as it is sent,
+   * ONE WALLET CHECK BEFORE THE FEE of a run with a service to pay: the wallet
+   * must cover the services and what the routing channel cannot cover of the
+   * fee, or nothing is signed. The read is the one a deposit needs. A read that
+   * fails stops only a call that needs that deposit: a broken RPC must not stop
+   * every run.
+   */
+  private async checkWallet(call: Call, quoted: bigint): Promise<void> {
+    const payer = call.channel!.payer;
+    const credit = await channelCredit(this.deps.dataDir, payer).catch(() => 0n);
+    const short = quoted > credit ? quoted - credit : 0n;
+    if (short > 0n) this.extend(call);
+    const balance = await this.readBalance(call, payer);
+    if (balance === null) {
+      if (short > 0n) this.refuse('balance_unreadable');
+      return;
+    }
+    if (balance < call.serviceAtomic! + short) this.refuse('wallet_low');
+    call.balance = balance;
+  }
+
+  /** AN INLINE DEPOSIT GETS THE LONGER BUDGET, once per call. */
+  private extend(call: Call): void {
+    if (call.carrier === true || call.extended === true) return;
+    call.extended = true;
+    call.until += DEPOSIT_EXTRA_MS;
+  }
+
+  /**
+   * EACH RESERVED DEPOSIT OF A MODEL LANE ENDS IN THE LEDGER. It is committed as it is sent,
    * so a lost answer leaves it counted whether or not it landed (an over-count
    * of a few cents, never an under-count), and the SDK resyncs the channel on
    * the next call. An answered 4xx or 5xx or a local refusal before fetch gives
@@ -1111,9 +1304,12 @@ export class RoutingPayer {
   }
 
   /** `payer`'s top-up, unless one is in flight, a refused one holds it off,
-   *  or the router has no `warm` form (the next paid call deposits instead). */
+   *  the router has no `warm` form (the next paid call deposits instead), or a
+   *  spend limit of 0 stops automatic money from moving. */
   private async topUpWhenDue(router: string, payer: string): Promise<void> {
     if (this.topping !== null || this.backedOff() !== null) return;
+    const policy = await this.deps.policy().catch(() => null);
+    if (policy === null || zeroLimit(policy)) return;
     if (await this.warmAbsent(router)) return;
     await this.topUp(router, payer);
   }
@@ -1133,7 +1329,7 @@ export class RoutingPayer {
 
   /**
    * THE BACKGROUND TOP-UP: one `warm` call to the paid route, through the
-   * same turns, payment checks, spend ledger and detach as any call, on its
+   * same turns, payment checks and detach as any call, on its
    * own {@link TOP_UP_TIMEOUT_MS}. The stock SDK adds the deposit the channel
    * needs to it ({@link deposit} sizes it), and the server answers in code and
    * charges $0. ONE PROCESS ON THIS MACHINE TOPS UP A WALLET'S CHANNEL AT A
@@ -1185,12 +1381,9 @@ export class RoutingPayer {
         }
         // A DEPOSIT STILL OUT at the budget finishes in the background (the
         // detached request is `tail`): it is said once its answer lands.
-        if (err.why === DEADLINE_AFTER_PAYMENT_SENT) {
-          landing = this.tail.then(() => void (this.toppedUp += settledIn(calls)));
-        }
+        if (err.why === DEADLINE_AFTER_PAYMENT_SENT) landing = this.tail;
         return this.refusedTopUp(err);
       }
-      this.toppedUp += settledIn(calls);
       const status = response.ok ? response.status : 0;
       if (status >= 200 && status < 300 && response.ok && isWarmAnswer(response.json)) {
         this.failed = null;
@@ -1247,10 +1440,15 @@ export class RoutingPayer {
    * make a second balance read and deposit for a hypothetical future fee.
    */
   private async afterPaid(call: Call): Promise<void> {
-    // A background refill could spend the service budget before the run pays it.
-    if (this.deps.modelLane || call.deposit || call.serviceAtomic !== undefined) return;
+    // A run's services are paid first: its caller refills after them.
+    if (this.deps.modelLane || call.deposit) return;
+    if (call.fee !== undefined || call.serviceAtomic !== undefined) return;
+    await this.refillIfLow(call);
+  }
+
+  private async refillIfLow(call: Call): Promise<void> {
     const payer = call.channel?.payer;
-    if (payer === undefined) return;
+    if (this.deps.modelLane || payer === undefined) return;
     const credit = await channelCredit(this.deps.dataDir, payer).catch(() => null);
     if (credit === null || credit >= LEGACY_ROUTING_QUOTE_ATOMIC) return;
     await this.topUpWhenDue(call.router, payer);
@@ -1279,81 +1477,102 @@ export class RoutingPayer {
     }
   }
 
-  /** What settled top-ups deposited since a leg last said it, now said. */
-  private takeToppedUp(): bigint {
-    const amount = this.toppedUp;
-    this.toppedUp = 0n;
-    return amount;
-  }
-
   /** Work that runs on after its caller returns, for {@link idle}. */
   private track(work: Promise<unknown>): void {
     // Settled to undefined, so no result is kept alive by the next one.
     this.pending = Promise.all([this.pending, work.catch(() => undefined)]).then(() => undefined);
   }
 
-  /** Keep the automatic services' share out of both deposit sizing and the
-   * authorizer's locked check. A manually approved service uses no daily room. */
-  private async depositBudget(call: Call, current: SpendPolicy) {
-    if (this.deps.modelLane || current.sessionBudgetAtomic === null) {
-      return { policy: current, room: current.maxAutoSpendAtomic };
-    }
-    const service = call.approved ? 0n : (call.serviceAtomic ?? 0n);
-    const ledger = await readSpendSummary(this.deps.dataDir);
-    const spent = ledger === null ? 0n : spentOf(ledger);
-    const sessionBudgetAtomic = current.sessionBudgetAtomic - service;
-    if (service > 0n && spent > sessionBudgetAtomic) this.refuse('budget_reached');
-    const policy = service > 0n ? { ...current, sessionBudgetAtomic } : current;
-    return { policy, room: routingDepositRoom(policy, spent) };
-  }
-
   /**
    * THE SDK'S `depositStrategy`, called right before it signs a deposit.
    *
-   * Only the fixed quote without services defers to `warm`. It may replenish too little for
-   * a more expensive answer, or exceed the user's limit for a cheaper one.
-   * Fund either shortfall inline at the actual quote.
-   *
-   * THE SIZE is the SDK's target and voucher deficit, with local liquidity
-   * bounds ({@link routingDepositAtomic}). The balance read happens only for a
-   * deposit; vouchers use channel credit. A wallet too low is `wallet_low`,
-   * with its balance; a spend the authorizer denies (the per-call limit, the
-   * daily budget, the creator allowlist) refuses it too, and nothing is paid.
+   * Only the fixed quote with no run defers to `warm`. It may replenish too little for
+   * a more expensive answer. Fund either shortfall inline at the actual quote.
    */
   private async deposit(ctx: BatchSettlementDepositStrategyContext): Promise<bigint> {
     const call = this.call;
     if (call === null) this.refuse('no_call');
-    if (call.deposit !== true) {
-      call.deposit = true;
-      // AN INLINE DEPOSIT GETS THE LONGER BUDGET, once per call, before the
-      // memo read below, so the call's deadline cannot pass during it. A
-      // deferred call ends at once, whatever its budget says.
-      if (call.carrier !== true) call.until += DEPOSIT_EXTRA_MS;
-    }
+    // Before the memo read below, so the call's deadline cannot pass during
+    // it. A deferred call ends at once, whatever its budget says.
+    this.extend(call);
+    call.deposit = true;
     if (
       call.carrier !== true &&
+      call.fee === undefined &&
       call.serviceAtomic === undefined &&
       call.quoted === LEGACY_ROUTING_QUOTE_ATOMIC &&
       !(await this.warmAbsent(call.router))
     ) {
       this.deferral(call);
     }
-    const current = await this.deps.policy();
+    const policy = await this.deps.policy();
+    return this.deps.modelLane
+      ? this.countedDeposit(call, ctx, policy)
+      : this.routingDeposit(call, ctx, policy);
+  }
+
+  /**
+   * A TOOL'S DEPOSIT IS THE USER'S OWN MONEY, set aside: it writes nothing to
+   * the spend ledger, and meets neither limit. THE SIZE is $0.05 and not the
+   * router's hint, larger only when this fee needs more, with local liquidity
+   * bounds ({@link routingDepositAtomic}) under the SDK's own cap. A limit of
+   * 0 moves nothing by itself; a person's yes to the fee moves what is missing.
+   * A wallet too low is `wallet_low`, and nothing is paid.
+   */
+  private async routingDeposit(
+    call: Call,
+    ctx: BatchSettlementDepositStrategyContext,
+    policy: SpendPolicy,
+  ): Promise<bigint> {
     const needed = BigInt(ctx.minimumDepositAmount);
-    const inference =
-      this.deps.modelLane && modelChannelLane(this.deps.modelLane.path) === 'model-inference';
-    const max = ctx.maxDeposit === undefined ? current.maxAutoSpendAtomic : BigInt(ctx.maxDeposit);
-    if (needed > max || needed > current.maxAutoSpendAtomic) this.refuse('limit_below_deposit');
-    const { policy, room } = await this.depositBudget(call, current);
-    if (needed > room) this.refuse('budget_reached');
-    const balance = await this.depositBalance(ctx.channelConfig.payer);
+    const exact = zeroLimit(policy);
+    if (exact && call.approved !== true) {
+      this.refuse(policy.sessionBudgetAtomic === 0n ? 'budget_reached' : 'limit_below_deposit');
+    }
+    const balance = await this.depositBalance(call, ctx.channelConfig.payer);
+    if (balance < needed) this.refuse('wallet_low');
+    const suggested = exact ? needed : CHANNEL_DEPOSIT_ATOMIC;
+    const larger = needed > suggested ? needed : suggested;
+    const max = exact || ctx.maxDeposit === undefined ? larger : BigInt(ctx.maxDeposit);
+    const amount = routingDepositAtomic({
+      suggestedAtomic: suggested,
+      neededAtomic: needed,
+      balanceAtomic: balance,
+      // A run keeps what its services cost in the wallet.
+      ...(call.fee !== undefined || call.serviceAtomic !== undefined
+        ? { serviceAtomic: call.serviceAtomic ?? 0n }
+        : {}),
+      perCallAtomic: max,
+      maxAtomic: max,
+    });
+    if (amount === 0n) this.refuse('wallet_low');
+    if (call.until - this.now() <= 0) this.refuse('busy');
+    return amount;
+  }
+
+  /**
+   * A MODEL LANE'S DEPOSIT IS AN AUTOMATIC PAYMENT: the SDK's target under the
+   * per-call limit, reserved through the spend authorizer, so it counts against
+   * both limits. A spend the authorizer denies
+   * refuses it, and nothing is paid.
+   */
+  private async countedDeposit(
+    call: Call,
+    ctx: BatchSettlementDepositStrategyContext,
+    policy: SpendPolicy,
+  ): Promise<bigint> {
+    const needed = BigInt(ctx.minimumDepositAmount);
+    const lane = this.deps.modelLane!;
+    const inference = modelChannelLane(lane.path) === 'model-inference';
+    const max = ctx.maxDeposit === undefined ? policy.maxAutoSpendAtomic : BigInt(ctx.maxDeposit);
+    if (needed > max || needed > policy.maxAutoSpendAtomic) this.refuse('limit_below_deposit');
+    const balance = await this.depositBalance(call, ctx.channelConfig.payer);
     if (balance < needed) this.refuse('wallet_low');
     const amount = routingDepositAtomic({
       suggestedAtomic: BigInt(ctx.depositAmount),
       neededAtomic: needed,
       balanceAtomic: balance,
-      serviceAtomic: call.serviceAtomic ?? 0n,
-      perCallAtomic: room,
+      perCallAtomic: policy.maxAutoSpendAtomic,
       maxAtomic: max,
     });
     if (amount === 0n) this.refuse('wallet_low');
@@ -1374,8 +1593,8 @@ export class RoutingPayer {
       amountAtomic: amount,
       // A run's own channel is refunded at its end: its deposits are counted under the run.
       key: `${
-        inference && this.deps.modelLane?.inferenceRun
-          ? modelRunDepositKeys(this.deps.modelLane.origin, this.deps.modelLane.inferenceRun).prefix
+        inference && lane.inferenceRun
+          ? modelRunDepositKeys(lane.origin, lane.inferenceRun).prefix
           : ROUTING_DEPOSIT_KEY
       }${auth.reservationId ?? randomUUID()}`,
       state: 'signed',
@@ -1383,12 +1602,22 @@ export class RoutingPayer {
     return amount;
   }
 
-  /** A failed or late balance read sends no new deposit or authorization. The
-   *  call skips as `balance_unreadable`, a no-fault reason (fee.ts `NO_FAULT`):
-   *  nothing failed and nothing was paid. */
-  private async depositBalance(address: string): Promise<bigint> {
-    const left = (this.call?.until ?? 0) - this.now() - PAID_CALL_RESERVE_MS;
-    if (left <= 0) this.refuse('busy');
+  /** The wallet's USDC for a deposit, read once per call. A failed or late
+   *  read sends no new deposit or authorization: the call skips as
+   *  `balance_unreadable`, a no-fault reason (fee.ts `NO_FAULT`). */
+  private async depositBalance(call: Call, address: string): Promise<bigint> {
+    if (call.balance !== undefined) return call.balance;
+    if (call.until - this.now() - PAID_CALL_RESERVE_MS <= 0) this.refuse('busy');
+    const balance = await this.readBalance(call, address);
+    if (balance === null) this.refuse('balance_unreadable');
+    return balance;
+  }
+
+  /** One bounded read of the wallet's USDC; null when it failed, ran late or
+   *  the call had no time left for it. */
+  private async readBalance(call: Call, address: string): Promise<bigint | null> {
+    const left = call.until - this.now() - PAID_CALL_RESERVE_MS;
+    if (left <= 0) return null;
     const timeoutMs = Math.min(RPC_TIMEOUT_MS, left);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -1398,10 +1627,9 @@ export class RoutingPayer {
           timer = this.timers.setTimeout(() => resolve(null), timeoutMs);
         }),
       ]);
-      if (balance === null || balance < 0n) this.refuse('balance_unreadable');
-      return balance;
+      return balance === null || balance < 0n ? null : balance;
     } catch {
-      this.refuse('balance_unreadable');
+      return null;
     } finally {
       this.timers.clearTimeout(timer);
     }
@@ -1642,12 +1870,9 @@ export class RoutingPayer {
   }
 }
 
-/** What the deposits of `calls` that settled put into the channel. */
-function settledIn(calls: Call[]): bigint {
-  return calls
-    .flatMap((call) => call.deposits)
-    .filter((d) => d.state === 'settled')
-    .reduce((sum, d) => sum + d.amountAtomic, 0n);
+/** A limit of 0 moves no money by itself. */
+function zeroLimit(policy: SpendPolicy): boolean {
+  return policy.maxAutoSpendAtomic === 0n || policy.sessionBudgetAtomic === 0n;
 }
 
 /**

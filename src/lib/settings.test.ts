@@ -52,7 +52,6 @@ describe('resolveContextSettings', () => {
     expect(s.policy).toEqual({
       maxAutoSpendAtomic: 500_000n,
       sessionBudgetAtomic: null,
-      allowlistCreators: [],
     });
     expect(s.sendMaxAmountAtomic).toBe(0n);
   });

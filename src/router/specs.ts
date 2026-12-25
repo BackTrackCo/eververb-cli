@@ -387,29 +387,6 @@ export async function claimSpecPayment(
 }
 
 /**
- * WHAT A CLAIM HOLDS, READ AND NEVER MADE: null when nothing is claimed under
- * the id, else what {@link claimSpecPayment} would have returned for it. A
- * routed task's run is run again from its stored answer only while no seller
- * payment may have left under it.
- */
-export async function peekSpecPayment(dataDir: string, id: string): Promise<EarlierPayment | null> {
-  const file = await open(
-    paymentPath(dataDir, id),
-    constants.O_RDONLY | constants.O_NOFOLLOW,
-  ).catch((err: NodeJS.ErrnoException) => (err.code === 'ENOENT' ? null : undefined));
-  if (file === null) return null;
-  if (file === undefined) return { state: 'unrecorded' };
-  try {
-    const parsed = PaymentSchema.safeParse(JSON.parse(await file.readFile('utf8')));
-    return parsed.success ? parsed.data : { state: 'running' };
-  } catch {
-    return { state: 'running' };
-  } finally {
-    await file.close().catch(() => undefined);
-  }
-}
-
-/**
  * How the claimed call ended. Money that left is recorded against the id. The
  * claim is dropped when nothing was signed, so a fixed input can still run.
  * Otherwise a signed payment whose amount the call never learned (it failed
