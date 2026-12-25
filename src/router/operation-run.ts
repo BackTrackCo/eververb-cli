@@ -421,7 +421,7 @@ export function showOffer(offer: TaskOffer, note: string | undefined): RequestTo
       : []),
     ...(picks !== undefined
       ? [
-          `Choices (${picks.group}): ${picks.options.map((o) => `${o.key} = ${o.label}, ${o.strength}`).join('; ')}. Run one with request({id: ${JSON.stringify(offer.id)}, choice: "<key>", input}), or all of them for ${usd(BigInt(picks.all.totalAtomic))} with choice: "all".`,
+          `Choices (${picks.group}): ${picks.options.map((o) => `${o.key} = ${o.label}, ${o.strength}`).join('; ')}. Run one with request({id: ${JSON.stringify(offer.id)}, choice: "<key>", input}), or all of them for up to ${usd(BigInt(picks.all.totalAtomic))} plus the routing fees with choice: "all".`,
         ]
       : []),
     `Next: ${offer.hint}`,
@@ -623,6 +623,7 @@ export async function runOperation(
       [call.operation],
       deps,
       footer,
+      approved !== undefined,
     );
     if ('stop' in answered) return answered.stop;
     const { served, settingsHash, resent } = answered;
@@ -663,7 +664,7 @@ export async function runOperation(
       reportDeps,
     );
     if (attempt.maybePaid) {
-      return maybePaidResult(attempt, answer, operation, call.input, deps, caps.service);
+      return maybePaidResult(attempt, answer, operation, call.input, deps, caps.service, feePaid);
     }
     // A DELIVERED RUN IS CLOSED: nothing serves it to a later call.
     if (attempt.delivered) await closeRun(dataDir, answer.run);
@@ -724,6 +725,7 @@ async function runAnswer(
   operations: readonly string[],
   deps: RequestToolDeps,
   footer: LookupFooter,
+  approved = false,
 ): Promise<
   | { stop: RequestToolResult }
   | { served: Served; settingsHash: string | undefined; resent: boolean }
@@ -733,7 +735,7 @@ async function runAnswer(
     if (asked.why === DEADLINE_AFTER_PAYMENT_SENT) {
       const sent = fail(
         'native',
-        'A routing payment went out, and this call ran out of time before its answer. `eververb mcp` lets it finish so it is recorded; no service was paid.',
+        'A routing payment went out, and this call ran out of time before its answer. EverVerb lets it finish so it is recorded; no service was paid.',
         { nextStep: 'Use your own tools for this one.' },
       );
       return { stop: { ...sent, envelope: { ...sent.envelope, routingPaymentSent: true } } };
@@ -742,25 +744,46 @@ async function runAnswer(
     // user's to hear once; a busy channel, a slow unlock or a top-up still on
     // its way is not.
     const lasting = unpaidSentence(asked.why, 'agent', asked.quotedAtomic);
+    const used = approved ? ' The approval is used, so a new call asks again.' : '';
+    // A FEE PAYMENT THAT LEFT WITH NO ANSWER is not "nothing was routed".
+    if (asked.sent === true) {
+      const sent = fail(
+        'native',
+        'A routing payment may have gone out and no answer came back; no service was paid.',
+        {
+          nextStep: `Check \`eververb balance\` before you run it again, and use your own tools for this one.${used}`,
+        },
+      );
+      return { stop: { ...sent, envelope: { ...sent.envelope, routingPaymentSent: true } } };
+    }
     return {
       stop: fail(
         'native',
         `${lasting ?? `EverVerb could not pay the routing fee in time for ${noun} (another routing payment was in progress, the wallet was still unlocking, or its balance could not be read); the next call usually works.`} Nothing was routed and no service was paid.`,
         {
-          nextStep:
+          nextStep: `${
             lasting !== null
               ? 'Tell the user this once, and use your own tools for now.'
-              : 'Use your own tools for this one.',
+              : 'Use your own tools for this one.'
+          }${used}`,
         },
       ),
     };
   }
   if (asked.status === 'failed') {
     await footer.done('failed');
+    const stop = fail(
+      'failed',
+      asked.sent === true
+        ? `${asked.reason} The routing fee may have been paid. Check \`eververb balance\` before you run it again.`
+        : asked.reason,
+      { ...(asked.errorCode !== undefined ? { errorCode: asked.errorCode } : {}) },
+    );
     return {
-      stop: fail('failed', asked.reason, {
-        ...(asked.errorCode !== undefined ? { errorCode: asked.errorCode } : {}),
-      }),
+      stop:
+        asked.sent === true
+          ? { ...stop, envelope: { ...stop.envelope, routingPaymentSent: true } }
+          : stop,
     };
   }
   const served = asked.decision.decision;
@@ -845,6 +868,8 @@ interface AttemptInput {
   claim: string;
   /** What the routing fee of this run was, atomic, for the receipt. */
   feePaid: bigint;
+  /** A set's member: its own `feePaid` is 0, the set having paid. */
+  setFeePaid?: boolean;
   settingsHash?: string;
   /** A later attempt under the same run: its number, for its request key. */
   attemptNumber?: number;
@@ -951,6 +976,43 @@ function costOf(feePaid: bigint, serviceAtomic: bigint, possibly: boolean): stri
   ];
 }
 
+/** What a stop says of the money once this run's fee is paid. */
+const FEE_SPENT = 'The routing fee of this run was paid, and a new call pays it again.';
+/** The stop sentences written for one payment, as they read after a paid fee.
+ *  "Nothing was paid to a service" stays: it is true. */
+const AFTER_FEE: [RegExp, string][] = [
+  [/Nothing was (?:signed|sent or paid)\./g, 'The service was not paid.'],
+  [/so nothing was signed/g, 'so the service was not paid'],
+  [/the call was not sent and nothing was paid/g, 'the service was not paid'],
+  [/nothing was sent or paid/g, 'the service was not paid'],
+  [/nothing was (?:paid|bought)(?! to a service)/g, 'the service was not paid'],
+  [/Nothing was (?:paid|bought)(?! to a service)/g, 'The service was not paid'],
+];
+
+/** A stop before the service was paid, in a run whose fee was: no sentence may
+ *  say that nothing was paid, and it says that a new call pays the fee again. */
+export function afterPaidFee(result: RequestToolResult): RequestToolResult {
+  const fix = (text: string) =>
+    AFTER_FEE.reduce((said, [from, to]) => said.replace(from, to), text);
+  const reason = String(result.envelope['reason'] ?? '');
+  const told = reason.includes(FEE_SPENT) ? fix(reason) : `${fix(reason)} ${FEE_SPENT}`.trim();
+  const next = result.envelope['nextStep'];
+  return {
+    ...result,
+    summary:
+      reason.length > 0 && result.summary.includes(reason)
+        ? result.summary.replace(reason, () => told)
+        : `${fix(result.summary)} ${FEE_SPENT}`,
+    envelope: {
+      ...result.envelope,
+      reason: told,
+      ...(typeof next === 'string' && fix(next) !== next
+        ? { nextStep: `No service was paid. ${FEE_SPENT}` }
+        : {}),
+    },
+  };
+}
+
 /**
  * THE INPUT FIELDS OF A SERVICE, as the caller fills them: the open fields of
  * its spec (pinned ones left out), required first, each with its description.
@@ -987,13 +1049,14 @@ async function attemptService(
   const { spec } = answer;
   const label = spec.label ?? operation.label;
   const none = { maybePaid: false, delivered: false, payTo: spec.payTo, paidAtomic: 0n };
+  const feeSpent = at.feePaid > 0n || at.setFeePaid === true;
   const stopped = (result: RequestToolResult): Attempt => ({
     ...none,
     result: scrubbed(
       {
-        ...result,
+        ...(feeSpent ? afterPaidFee(result) : result),
         envelope: {
-          ...result.envelope,
+          ...(feeSpent ? afterPaidFee(result) : result).envelope,
           operation: operation.id,
           run: answer.run,
           service: label,
@@ -1058,7 +1121,7 @@ async function attemptService(
     at.attemptNumber !== undefined
       ? { n: at.attemptNumber, claim: at.claim, report: true }
       : undefined;
-  const service = { ...prepared.prepared, runFeePaid: at.feePaid > 0n };
+  const service = { ...prepared.prepared, runFeePaid: feeSpent };
   const paid = await paySpec(service, { slot: at.slot }, deps, footer, reportDeps, take);
   const money = { amountAtomic: paid.left.amountAtomic, signed: paid.left.signed };
   const tx = paid.left.txHash !== undefined ? { txHash: paid.left.txHash } : {};
@@ -1086,7 +1149,8 @@ async function attemptService(
   // no body to hand back, and nothing paid to a service.
   if (said !== 'fulfilled' && said !== 'unverified' && said !== 'running') {
     const state = money.amountAtomic > 0n ? ('paid' as const) : ('not_paid' as const);
-    const shown = scrubbed(result, spec);
+    const stop = feeSpent && state === 'not_paid' ? afterPaidFee(result) : result;
+    const shown = scrubbed(stop, spec);
     return {
       ...none,
       paidAtomic: money.amountAtomic,
@@ -1151,9 +1215,8 @@ async function maybePaidResult(
   input: Record<string, unknown>,
   deps: RequestToolDeps,
   max: bigint,
+  feePaid: bigint,
 ): Promise<RequestToolResult> {
-  const kept = await readRun(deps.ctx.dataDir, answer.run);
-  const feePaid = kept !== null ? BigInt(kept.feeAtomic) : 0n;
   const label = answer.spec.label ?? operation.label;
   const receipt = receiptOf(feePaid, attempt.payTo, {
     state: 'possibly_paid',
@@ -1314,6 +1377,7 @@ export async function retryOperation(
       call.input,
       { ...deps, approves: false },
       0n,
+      BigInt(kept.feeAtomic),
     );
     return shown;
   }
@@ -1491,6 +1555,7 @@ export async function runOperationSet(
       [...new Set(wanted.map(({ operation }) => operation))],
       deps,
       footer,
+      approved !== undefined,
     );
     if ('stop' in answered) return answered.stop;
     const { served, settingsHash, resent } = answered;
@@ -1564,6 +1629,7 @@ export async function runOperationSet(
           slot,
           claim: `${run}~${index}`,
           feePaid: 0n,
+          setFeePaid: feePaid > 0n,
           attemptNumber: index + 1,
           ...(settingsHash !== undefined ? { settingsHash } : {}),
         },
@@ -1641,7 +1707,11 @@ export async function runOperationSet(
                   'A member is still running: call request({job}) with its job id for its result. Nothing more is paid.',
               }
             : {}),
-        cost: [`routing fees ${toMoney(feePaid.toString()).usd} USD`],
+        cost: [
+          `routing fees ${toMoney(feePaid.toString()).usd} USD`,
+          `service prices ${toMoney(results.reduce((sum, one) => sum + (one.maybePaid ? 0n : one.paidAtomic), 0n).toString()).usd} USD`,
+          ...(maybe ? ["service payment possibly sent (up to the run's approved maximum)"] : []),
+        ],
         providerContentUntrusted: true,
       },
     };

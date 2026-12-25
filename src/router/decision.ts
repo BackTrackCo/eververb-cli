@@ -1468,14 +1468,22 @@ export class RouteSkipped extends Error {
   readonly unreached: FetchJsonFailure | undefined;
   readonly quotedAtomic: bigint | undefined;
   readonly answered: boolean;
+  /** A payment left and no answer came back, so it may have settled. */
+  readonly sent: boolean;
   constructor(
     readonly why: string,
-    opts: { unreached?: FetchJsonFailure; quotedAtomic?: bigint; answered?: boolean } = {},
+    opts: {
+      unreached?: FetchJsonFailure;
+      quotedAtomic?: bigint;
+      answered?: boolean;
+      sent?: boolean;
+    } = {},
   ) {
     super(`routing fee not paid: ${why}`);
     this.unreached = opts.unreached;
     this.quotedAtomic = opts.quotedAtomic;
     this.answered = opts.answered === true;
+    this.sent = opts.sent === true;
   }
 }
 
@@ -1517,12 +1525,21 @@ export type DecisionOutcome<T> =
       unreachable?: true;
       /** No answer came back at all: a transport failure or a timeout. */
       noAnswer?: true;
+      /** A run's answer arrived unreadable: its fee may have been paid. */
+      sent?: true;
     }
   /** The routing fee was not paid ({@link RouteSkipped}, {@link NO_PAYER}):
    *  nothing was routed, and the native tool runs. `quotedAtomic`: the fee
    *  the router quoted, when the payer read one. `answered`: the router
    *  answered first, so it is reachable. */
-  | { status: 'skipped'; why: string; quotedAtomic?: bigint; answered?: true };
+  | {
+      status: 'skipped';
+      /** A payment left and no answer came back ({@link RouteSkipped.sent}). */
+      sent?: true;
+      why: string;
+      quotedAtomic?: bigint;
+      answered?: true;
+    };
 
 /**
  * ONE ROUTING CALL, IN TWO FORMS, ON THE PAID ROUTE. The hook sends
