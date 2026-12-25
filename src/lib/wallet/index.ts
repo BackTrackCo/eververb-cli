@@ -2,7 +2,12 @@ import { CliError } from '../errors';
 import { emitNotice } from '../output';
 import { spendLedgerPath } from '../paths';
 import { resolveContextSettings } from '../settings';
-import { createCrossmintProvider, rpcWalletChain, type CrossmintProviderDeps } from './crossmint';
+import {
+  createCrossmintProvider,
+  rpcWalletChain,
+  type CrossmintProviderDeps,
+  type WalletChain,
+} from './crossmint';
 import { createLocalProvider, type PassphraseOverrides, type WalletWarning } from './local';
 import { createLocalSpendAuthorizer, type SpendAuthorizer } from './spend';
 import { recordNamesSignedIn } from './store';
@@ -131,9 +136,17 @@ export function resolveWalletProvider(
     env: process.env,
     passphrase: { ...opts.passphrase, isTTY: ctx.io.isTTY ? undefined : false },
     onWarning: opts.onWarning ?? ((w) => emitNotice(ctx.io, w.message, { json: ctx.flags.json })),
-    // Read only by the signed-in provider, and only when it unlocks.
-    chain: rpcWalletChain(async () => (await resolveContextSettings(ctx)).rpcUrl),
+    chain: contextWalletChain(ctx),
   });
+}
+
+/**
+ * The chain a signed-in balance is asked on, from the context's own RPC
+ * setting. Read only by the signed-in provider, and only when it unlocks or
+ * verifies, so a wallet saved on this computer never resolves the setting.
+ */
+export function contextWalletChain(ctx: CommandContext): WalletChain {
+  return rpcWalletChain(async () => (await resolveContextSettings(ctx)).rpcUrl);
 }
 
 export interface ResolveSpendAuthorizerOptions {

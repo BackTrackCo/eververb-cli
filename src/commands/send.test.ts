@@ -34,7 +34,8 @@ import {
 import { testWalletProvider } from '../lib/read-test-utils';
 import { createLocalProvider } from '../lib/wallet/local';
 import { writeWalletRecord } from '../lib/wallet/store';
-import { fakeRecord } from '../lib/wallet/test-support';
+import { fakeRecord, signedInRecord } from '../lib/wallet/test-support';
+import { generatePrivateKey } from 'viem/accounts';
 import type { WalletProvider } from '../lib/wallet';
 import type { CommandContext, GlobalFlags } from '../context';
 import { testCtx } from '../context-test-utils';
@@ -490,5 +491,27 @@ describe('runSend, success and post-broadcast failure', () => {
     await expect(
       runSend({ amount: '1', token: 'usdc', to: TO_LOWER, yes: true }, makeCtx(), { provider }),
     ).rejects.toMatchObject({ code: 'RPC_ERROR', exitCode: 1 });
+  });
+});
+
+// A signed-in balance is a wallet contract: this computer's key cannot send a
+// transaction from it. The refusal must come before the balance, the gas
+// estimate and the question, or a person is asked to approve a send that then
+// fails, or is told to buy ETH for an address that cannot use it.
+describe('runSend, on a signed-in computer', () => {
+  it('refuses before any chain read or question', async () => {
+    await writeWalletRecord(dir, await signedInRecord(generatePrivateKey()));
+    const err = (await runSend(
+      { amount: '1', token: 'usdc', to: TO_LOWER, yes: true },
+      makeCtx(),
+    ).catch((e) => e)) as { code: string; message: string; fix?: string };
+    expect(err.code).toBe('REFUSED');
+    expect(err.message).toBe(
+      'Sending money out of a signed-in balance is not available from this computer.',
+    );
+    expect(err.fix).not.toMatch(/ETH|gas/i);
+    expect(balanceMock).not.toHaveBeenCalled();
+    expect(prepareMock).not.toHaveBeenCalled();
+    expect(broadcastMock).not.toHaveBeenCalled();
   });
 });

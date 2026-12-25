@@ -1,10 +1,14 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
+import { generatePrivateKey } from 'viem/accounts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import pkg from '../../package.json';
 import { CliError } from '../lib/errors';
+import { createWalletProvider, type WalletChain } from '../lib/wallet';
 import { createLocalProvider } from '../lib/wallet/local';
+import { writeWalletRecord } from '../lib/wallet/store';
+import { KNOWN_PASSPHRASE, signedInRecord } from '../lib/wallet/test-support';
 import { REPAIR_CLAUSE, type UnlockReason } from '../lib/wallet-unlock';
 import type { CommandContext } from '../context';
 import { testCtx } from '../context-test-utils';
@@ -1382,5 +1386,96 @@ describe('readPluginLaunch', () => {
     };
     await marketplaceAt(join(root, 'runtime', 'claude'), renderHostFiles(pkg.version, { launch }));
     expect(await read()).toMatchObject({ command: launch.node, entry: launch.entry });
+  });
+});
+
+/**
+ * The wallet row of a signed-in computer, through the real check: a signed-in
+ * record, the provider the picker chooses for it, and what the balance says of
+ * this computer.
+ */
+describe('the wallet row of a signed-in computer', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'eververb-doctor-signed-in-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  async function row(answer: Awaited<ReturnType<WalletChain['accepts']>>, env = true) {
+    const record = await signedInRecord(generatePrivateKey());
+    await writeWalletRecord(dir, record);
+    const e = await checkEligibility({
+      dataDir: dir,
+      env: env ? { TENJIN_WALLET_PASSPHRASE: KNOWN_PASSPHRASE } : {},
+      policy: { maxAutoSpendAtomic: 10n ** 9n, sessionBudgetAtomic: null, allowlistCreators: [] },
+      rpcUrl: 'http://rpc.invalid',
+      host: 'tenjin.sh',
+      timeoutMs: 1_000,
+      provider: createWalletProvider({
+        dir,
+        env: env ? { TENJIN_WALLET_PASSPHRASE: KNOWN_PASSPHRASE } : {},
+        passphrase: { platform: 'openbsd' as NodeJS.Platform, isTTY: false },
+        chain: { accepts: async () => answer },
+      }),
+      readBalance: async () => 10_000_000n,
+      readCredit: async () => 0n,
+      readSpent: async () => 0n,
+    });
+    return { row: walletRow(e, dir), record, e };
+  }
+
+  /** How this computer signs is not the person's to manage: no row may send them to it. */
+  const expectNoKeyWords = (check: RouterCheck) => {
+    expect(`${check.detail} ${check.fix ?? ''}`).not.toMatch(
+      /passphrase|wallet repair|wallet create|keychain|\bkey\b/i,
+    );
+  };
+
+  it('passes when the balance accepts this computer', async () => {
+    const { row: check, record } = await row('accepted');
+    expect(check).toEqual({
+      name: 'wallet',
+      status: 'ok',
+      required: true,
+      detail: `signed in: this computer pays from your balance at ${record.address}`,
+    });
+  });
+
+  it.each([
+    ['refused', 'this computer can no longer use your balance', 'eververb login'],
+    ['not_set_up', 'sign-in is not finished, so your balance cannot pay yet', 'eververb login'],
+  ] as const)(
+    'warns, with sign in again, when the balance answers %s',
+    async (answer, detail, fix) => {
+      const { row: check, e } = await row(answer);
+      expect(check).toMatchObject({ name: 'wallet', status: 'warn', detail });
+      expect(check.fix).toContain(fix);
+      expectNoKeyWords(check);
+      // The routing fee waits on the same thing, in the same words.
+      expect(routingFeeRow(e, 'tenjin.sh')).toMatchObject({ status: 'warn', detail });
+    },
+  );
+
+  it('says it could not check, never a fault, when the chain did not answer', async () => {
+    const { row: check } = await row('unknown');
+    expect(check).toMatchObject({
+      status: 'warn',
+      checked: false,
+      detail:
+        'could not check whether this computer can still use your balance: the check did not finish in time',
+    });
+    expect(check.fix).toBeUndefined();
+  });
+
+  it('sends a computer whose saved sign-in cannot be opened to sign in again', async () => {
+    const { row: check } = await row('accepted', false);
+    expect(check).toMatchObject({
+      status: 'warn',
+      detail: 'this computer can no longer use your balance',
+    });
+    expect(check.fix).toContain('eververb login');
+    expectNoKeyWords(check);
   });
 });

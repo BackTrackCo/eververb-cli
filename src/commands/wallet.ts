@@ -21,6 +21,7 @@ import {
   repairLocalWalletPassphrase,
   resolveWalletProvider,
   restoreParkedWallet,
+  SIGNED_IN_PROVIDER,
   verifyAndPreserveOutgoingWallet,
   type ArchivedWalletInfo,
   type ResolveWalletProviderOptions,
@@ -588,7 +589,11 @@ export async function runWalletShow(
     ...(opts.qr !== false && ctx.io.isTTY && !ctx.flags.json
       ? addressQrLines(desc.address, ctx.io.stdout)
       : []),
-    `Key source: ${desc.credentialSource}`,
+    // How a signed-in computer signs is not the person's to manage, so it
+    // gets one line that says what it is, and none about a key or a passphrase.
+    desc.provider === SIGNED_IN_PROVIDER
+      ? 'Signed in: this computer pays from this balance'
+      : `Key source: ${desc.credentialSource}`,
   ];
   if (keyStorage !== undefined) humanLines.push(`Key storage: ${keyStorage}`);
   if (passphraseSource !== undefined) humanLines.push(`Passphrase: ${passphraseSource}`);

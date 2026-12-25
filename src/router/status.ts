@@ -2,7 +2,7 @@ import { formatUsdDisplay, toMoney } from '../lib/money';
 import { paint } from '../lib/output';
 import { spentOf } from '../lib/spend-ledger';
 import { resolveContextSettings } from '../lib/settings';
-import { describeWallet, resolveWalletProvider } from '../lib/wallet';
+import { describeWallet, resolveWalletProvider, SIGNED_IN_PROVIDER } from '../lib/wallet';
 import { readSpendSummary } from '../lib/wallet/spend';
 import type { CommandContext, CommandResult } from '../context';
 import { balanceReader, lowBalance } from '../commands/balance';
@@ -62,14 +62,15 @@ export interface StatusDeps {
   routingSpent?: (ctx: CommandContext) => Promise<bigint>;
   /** Seam for the wallet and its USDC balance (null when the read failed);
    *  null with no wallet. Production reads it as `eververb balance` does. */
-  wallet?: (ctx: CommandContext) => Promise<{ address: string; atomic: bigint | null } | null>;
+  wallet?: (ctx: CommandContext) => Promise<WalletBalance | null>;
 }
+
+/** `signedIn` is set only for a signed-in balance. */
+type WalletBalance = { address: string; atomic: bigint | null; signedIn?: true };
 
 /** The wallet's address and USDC balance, or null with no wallet. Never
  *  throws: a balance the RPC did not give is null. */
-async function walletBalance(
-  ctx: CommandContext,
-): Promise<{ address: string; atomic: bigint | null } | null> {
+async function walletBalance(ctx: CommandContext): Promise<WalletBalance | null> {
   let reader: Awaited<ReturnType<typeof balanceReader>>;
   try {
     reader = await balanceReader(ctx);
@@ -77,7 +78,11 @@ async function walletBalance(
     return null;
   }
   const atomic = await reader.read().catch(() => null);
-  return { address: reader.address, atomic };
+  return {
+    address: reader.address,
+    atomic,
+    ...(reader.provider === SIGNED_IN_PROVIDER ? { signedIn: true as const } : {}),
+  };
 }
 
 /** What the wallet's routing channel still holds; 0n with no wallet, or one
@@ -396,6 +401,7 @@ export async function runRouterStatus(
         : {
             address: wallet.address,
             balance: wallet.atomic === null ? null : toMoney(wallet.atomic.toString()),
+            ...(wallet.signedIn === true ? { signedIn: true } : {}),
           },
     window: {
       startedAtMs: ledger?.windowStartMs ?? null,
@@ -477,6 +483,7 @@ export async function runRouterStatus(
       '',
       ...rowLines(ctx, [
         ...balance,
+        ...(wallet?.signedIn === true ? [{ label: 'Signed in', value: 'on this computer' }] : []),
         today,
         ...(modelRoutingCreditAtomic > 0n
           ? [

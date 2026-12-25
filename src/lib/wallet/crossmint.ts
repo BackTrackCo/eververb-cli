@@ -270,10 +270,17 @@ function signInUnfinishedError(): CliError {
 }
 
 /**
- * The coded refusal for a raw transaction: `eververb wallet send` and a
- * channel's timed on-chain withdrawal. This computer's key signs FOR the
- * balance; it is not an account that holds it or pays network fees.
+ * The coded refusal for a raw transaction, which only a channel's timed
+ * on-chain withdrawal still asks this signer for. This computer's key signs
+ * FOR the balance; it is not an account that holds it or pays network fees.
  */
+function cannotTransactError(): CliError {
+  return new CliError('REFUSED', 'A signed-in balance cannot do this from this computer.', {
+    fix: 'Nothing was signed or sent. Paying for tools works as before.',
+  });
+}
+
+/** `eververb wallet send` on a signed-in computer, refused before anything is read or asked. */
 export function cannotSendError(): CliError {
   return new CliError(
     'REFUSED',
@@ -363,7 +370,7 @@ export function createCrossmintProvider(deps: CrossmintProviderDeps): WalletProv
           assertOnWalletChain(args, wallet);
           return signForKernelWallet(wallet, account, hashTypedData(args));
         },
-        signTransaction: () => Promise.reject(cannotSendError()),
+        signTransaction: () => Promise.reject(cannotTransactError()),
         voucherSigner: {
           address: account.address,
           signTypedData: async (args) => {
