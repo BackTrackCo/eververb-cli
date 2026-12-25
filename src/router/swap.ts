@@ -2,6 +2,7 @@ import { toMoney } from '../lib/money';
 import { savedAccount } from './accounts/saved';
 import { isAccountSpec } from './decision';
 import { decideSwap, type HookDeps } from './hooks';
+import { failedUnpaid, serviceRan } from './operation-run';
 import { personalSettingsAt } from './settings';
 import { costLines, runRequestTool, type RequestToolDeps, type RequestToolResult } from './tool';
 
@@ -173,15 +174,16 @@ async function runOperationSwap(
     }
     return handBack(`it stopped before anything was sent (${String(envelope.reason ?? status)})`);
   }
+  // NOTHING RAN AND NOTHING WAS PAID (the router was busy or out of reach): the
+  // native call runs.
+  if (failedUnpaid(ran)) {
+    await decided.unmark();
+    return handBack(`it stopped before anything was paid (${String(envelope.reason ?? status)})`);
+  }
   const row =
     offer.operations.find(({ operation }) => operation === operationBound.operation) ??
     offer.operations[0]!;
-  // A run that failed with its service unpaid and no result did not run.
-  const stopped =
-    status === 'failed' &&
-    (envelope.receipt as { service?: { state?: string } } | undefined)?.service?.state ===
-      'not_paid';
-  const line = `EverVerb ${stopped ? 'tried' : 'ran'} ${row.label} (${row.price}) in place of this ${NATIVE_NAMES[tool]}, because the user turned on "Run EverVerb's picks automatically".`;
+  const line = `EverVerb ${serviceRan(ran) ? 'ran' : 'tried'} ${row.label} (${row.price}) in place of this ${NATIVE_NAMES[tool]}, because the user turned on "Run EverVerb's picks automatically".`;
   return {
     ...ran,
     summary: [line, ran.summary, ...notices].join('\n'),

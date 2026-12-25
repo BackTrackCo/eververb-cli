@@ -605,18 +605,26 @@ export async function runOperation(
   );
   if ('stop' in answered) return answered.stop;
   const { served, settingsHash, resent } = answered;
+  const sent = (stop: RequestToolResult) => ({
+    ...stop,
+    envelope: { ...stop.envelope, routingPaymentSent: true },
+  });
   if (served.action === 'run_set') {
     await footer.done('failed');
-    return fail(
-      'failed',
-      'The router answered a set of runs for one run, so nothing was paid to a service.',
+    return sent(
+      fail(
+        'failed',
+        'The router answered a set of runs for one run, so nothing was paid to a service.',
+      ),
     );
   }
   if (served.run !== run || served.operation !== call.operation) {
     await footer.done('failed');
-    return fail(
-      'failed',
-      'The router answered a different run than the one asked for, so nothing was paid to a service.',
+    return sent(
+      fail(
+        'failed',
+        'The router answered a different run than the one asked for, so nothing was paid to a service.',
+      ),
     );
   }
   const answer = served;
@@ -900,6 +908,33 @@ function costOf(feePaid: bigint, serviceAtomic: bigint, possibly: boolean): stri
 
 /** What follows a wallet too short for the service, once the fee is paid. */
 const AFTER_FUNDS = 'After the funds arrive, call request({operation, input}) again for a new run.';
+/** What an envelope says was paid for a run, or may have been. */
+type Money = {
+  routingFee?: { paid?: unknown };
+  service?: { state?: string };
+};
+
+/** Whether the run's service did its work, or was paid: a sentence may say it
+ *  `ran`. A stop, a refusal and a payment that may have left only `tried`. */
+export function serviceRan({ envelope }: RequestToolResult): boolean {
+  const money = envelope['receipt'] as Money | undefined;
+  return (
+    ['fulfilled', 'unverified', 'running'].includes(String(envelope['status'])) ||
+    money?.service?.state === 'paid'
+  );
+}
+
+/** A run that failed with nothing paid and no payment that may have left: it
+ *  did not happen, so the caller's own path is still open. */
+export function failedUnpaid({ envelope }: RequestToolResult): boolean {
+  const money = envelope['receipt'] as Money | undefined;
+  return (
+    envelope['status'] === 'failed' &&
+    envelope['routingPaymentSent'] !== true &&
+    money?.routingFee?.paid !== true &&
+    (money?.service?.state ?? 'not_paid') === 'not_paid'
+  );
+}
 /** What a stop says of the money once this run's fee is paid. */
 const FEE_SPENT = 'The routing fee of this run was paid, and a new call pays it again.';
 /** The stop sentences written for one payment, as they read after a paid fee.
