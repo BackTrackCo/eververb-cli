@@ -17,7 +17,7 @@ describe('the spend question', () => {
 
   it('asks how much the agent may spend, with the fee terms', () => {
     expect(spendChoiceQuestion()).toBe(
-      `EverVerb pays for tools from a balance you add. Your card is charged only when you add funds. Nothing renews. How much can your agent spend from its balance? EverVerb charges 5% of the estimated tool cost for paid recommendations. Tool use is billed separately. Routing top-ups count toward your limits.`,
+      `EverVerb pays for tools from a balance you add. Your card is charged only when you add funds. Nothing renews. How much can your agent spend from its balance? EverVerb adds a 5% routing fee to the estimated tool cost. Tool use is billed separately. Routing top-ups count toward your limits.`,
     );
   });
 

@@ -226,10 +226,8 @@ const WALLET_UNPAID: Record<string, { reason: string; fix: string }> = Object.fr
 );
 const UNPAID: Record<string, { reason: string; fix: string }> = {
   wallet_low: {
-    // The least a wallet routes with ({@link routingDepositAtomic}): the
-    // reserve kept for provider payments plus a deposit of one fixed quote,
-    // $0.013. A dearer answer needs more, so the line says "at least".
-    reason: `the wallet holds less than EverVerb needs to set aside for routing (at least $${usd(ROUTING_WALLET_RESERVE_ATOMIC + LEGACY_ROUTING_QUOTE_ATOMIC)})`,
+    // No amount: the call may need its tool's price as well as its fee.
+    reason: 'Your balance is too low for this call.',
     fix: `Add funds with \`eververb fund ${SUGGESTED_FUND_USD}\`.`,
   },
   ...WALLET_UNPAID,
@@ -241,7 +239,7 @@ const UNPAID: Record<string, { reason: string; fix: string }> = {
     fix: 'Your balance is fine; this is the per-call limit. Choose an amount that covers the routing fee or its deposit with `eververb config set maxAutoSpend <usd>`.',
   },
   budget_reached: {
-    reason: "today's spend limit is used up",
+    reason: "today's remaining spend limit does not cover this call",
     fix: 'Your balance is fine, and adding funds would not help. The limit frees up as the 24 hours pass, or raise it with `eververb config set sessionBudget <usd>`.',
   },
   not_allowlisted: {
@@ -253,7 +251,7 @@ const UNPAID: Record<string, { reason: string; fix: string }> = {
     fix: 'Run `eververb doctor`.',
   },
   [FEE_ABOVE_CEILING]: {
-    reason: 'the router asks more per call than this install agreed to pay',
+    reason: 'the fee is higher than the fee quoted for this call',
     fix: 'Your usual tools still work.',
   },
   [NO_PAYER]: {
@@ -295,7 +293,7 @@ export function depositSentence(amountAtomic: bigint): string {
  * and doctor results keep `unpaid().fix`).
  */
 export const WALLET_LOW_SENTENCE =
-  'Your balance was too low for this routing fee. Free routing still works.';
+  'Your balance was too low for this call. Free routing still works.';
 
 /**
  * The one line the user sees, once per session and reason, when a call was not
@@ -326,7 +324,7 @@ export function unpaidSentence(
   const fix = reader === 'agent' ? agentFixFor(why, u.fix) : (PERSON_FIX[why] ?? u.fix);
   const reason =
     why === FEE_ABOVE_CEILING && quotedAtomic !== undefined
-      ? `the router quoted $${usd(quotedAtomic)} a call, more than this install agreed to pay`
+      ? `the fee of $${usd(quotedAtomic)} is higher than the fee quoted for this call`
       : u.reason;
   return `EverVerb could not pay the routing fee (${reason}). Free routing still works. ${fix}`;
 }

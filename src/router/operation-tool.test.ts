@@ -23,6 +23,7 @@ import { runRequestCommand } from './operation-command';
 import { checkOperationAnswer } from './operation-request';
 import { storeSpecs } from './specs';
 import { readRun, storeOperationRead } from './operation-store';
+import { afterPaidFee } from './operation-run';
 import { CliError } from '../lib/errors';
 import { readRouterMemo } from './router-memo';
 
@@ -153,6 +154,8 @@ interface ServiceScript {
   live: string;
   payTo: string;
   body: unknown;
+  /** The unpaid probe is refused with this status: the service rejects the input. */
+  rejects?: number;
   /** The paid leg's reply never arrives. */
   dropsReply?: boolean;
   /** The facilitator refuses the payment because the wallet is short. */
@@ -309,6 +312,7 @@ class Stub {
     const service = this.services.find((s) => s.url === url);
     if (service === undefined) throw new Error(`unscripted request to ${url}`);
     if (!signed) {
+      if (service.rejects !== undefined) return json({ error: 'bad input' }, service.rejects);
       return json({}, 402, {
         'PAYMENT-REQUIRED': buildPaymentRequired({ amount: service.live, payTo: service.payTo })
           .header,
@@ -1743,5 +1747,171 @@ describe("the router's real answers", () => {
     expect(stopped.envelope.status).not.toBe('fulfilled');
     expect(stopped.summary).toContain('Read the operation again');
     expect(stub.totalSignatures()).toBe(0);
+  });
+});
+
+describe('what a stopped run says once its fee is paid', () => {
+  const SPENT = 'The routing fee of this run was paid, and a new call pays it again.';
+  const untrue = /nothing was (paid|signed|bought|sent)(?! to a service)|before any payment/i;
+
+  /** The person's allowlist refuses the service's host and not the router's. */
+  function deniesService(stub: Stub): RequestToolDeps {
+    const d = deps(stub);
+    const open = d.authorizer!;
+    const authorizer: typeof open = {
+      ...open,
+      authorize: async (req) =>
+        req.creator?.startsWith('service-') === true
+          ? {
+              ...(await open.authorize(req)),
+              decision: 'deny' as const,
+              reason: 'not_allowlisted' as const,
+              message: 'the creator is not on the allowlist',
+            }
+          : open.authorize(req),
+    };
+    d.authorizer = authorizer;
+    d.payDeps!.authorizer = authorizer;
+    return d;
+  }
+  const uncompilable = () =>
+    serviceSpec(SERVICE_A, PAYEE_A, 'service-a', {
+      input: {
+        type: 'object',
+        properties: { query: { $ref: 'https://schemas.example.test/q.json' } },
+        required: ['query'],
+      },
+    });
+  const varying = () => serviceSpec(SERVICE_A, PAYEE_A, 'service-a', { priceVaries: true });
+
+  it.each([
+    ['the allowlist refuses the service', SPEC_A, A, true],
+    ['the service rejects the input', SPEC_A, { ...A, rejects: 422 }, false],
+    ['a varying price is over the maximum', varying, { ...A, live: '9000' }, false],
+    ['a fixed price is over the maximum', SPEC_A, { ...A, live: '9000' }, false],
+    ['the input schema cannot be checked', uncompilable, A, false],
+  ])('says the fee was paid and no service was when %s', async (_, spec, service, denies) => {
+    const stub = new Stub({ lead: spec() }, [service]);
+    const result = await runRequestTool(
+      { operation: OP, input: INPUT },
+      denies ? deniesService(stub) : deps(stub),
+    );
+    expect(stub.feePayments).toBe(1);
+    expect(stub.totalSignatures()).toBe(0);
+    expect(result.envelope.receipt).toMatchObject({
+      routingFee: { paid: true },
+      service: { state: 'not_paid' },
+    });
+    const said = `${result.summary}\n${String(result.envelope.reason)}\n${String(result.envelope.nextStep)}`;
+    expect(said).not.toMatch(untrue);
+    expect(said).toContain(SPENT);
+    expect(said).not.toContain('with the same id');
+  });
+
+  it("says so for each member of a set, whose fee is the set's", async () => {
+    const stub = new Stub({ lead: SPEC_A(), set: [{ key: 'a', spec: SPEC_A() }] }, [
+      { ...A, rejects: 422 },
+    ]);
+    const result = await runRequestTool({ operation: OP, count: 2, input: INPUT }, deps(stub));
+    const members = result.envelope.results as { reason: string }[];
+    for (const member of members) expect(member.reason).toContain(SPENT);
+  });
+
+  it("rewrites a settings stop's words only after a paid fee", () => {
+    const stop = {
+      isError: true,
+      summary: 'Your EverVerb settings changed, so it was not run and nothing was sent or paid.',
+      envelope: {
+        status: 'needs_input',
+        reason: 'Your EverVerb settings changed, so it was not run and nothing was sent or paid.',
+        nextStep: 'Ask again.',
+      },
+    };
+    const after = afterPaidFee(stop);
+    expect(after.envelope.reason).toBe(
+      `Your EverVerb settings changed, so it was not run and the service was not paid. ${SPENT}`,
+    );
+    expect(after.summary).toBe(after.envelope.reason);
+    expect(after.envelope.nextStep).toBe('Ask again.');
+  });
+
+  it('keeps the fee on the receipt of a maybe-paid run whose record was not kept', async () => {
+    const stub = new Stub({ lead: SPEC_A() }, [{ ...A, dropsReply: true }]);
+    const d = deps(stub);
+    const inner = stub.fetch;
+    stub.fetch = (async (input, init) => {
+      if (String(input) === SERVICE_A && new Headers(init?.headers).has('payment-signature')) {
+        await rm(join(dir, 'operation-runs'), { recursive: true, force: true });
+      }
+      return inner(input, init);
+    }) as typeof fetch;
+    d.fetchImpl = stub.fetch;
+    d.payDeps!.fetchImpl = stub.fetch;
+    const result = await runRequestTool({ operation: OP, input: INPUT }, d);
+    expect(result.envelope.receipt).toMatchObject({
+      routingFee: { amount: '$0.00025', paid: true },
+    });
+  });
+
+  it('names the services in the cost of a set', async () => {
+    const stub = new Stub({ lead: SPEC_A(), set: [{ key: 'a', spec: SPEC_A() }] }, [A]);
+    const result = await runRequestTool({ operation: OP, count: 2, input: INPUT }, deps(stub));
+    expect(result.envelope.cost).toEqual(['routing fees 0.0005 USD', 'service prices 0.01 USD']);
+  });
+
+  it('prices all the choices of an offer without hiding the fees', async () => {
+    const stub = new Stub({ lead: SPEC_A(), offerExtra: { choices: OPTIONS }, set: SET }, [A, B]);
+    const offered = await runRequestTool({ query: 'search X' }, deps(stub));
+    expect(offered.summary).toMatch(/or all of them for up to \$[\d.]+ plus the routing fees with/);
+  });
+
+  it('does not call a fee unpaid when the answer to it cannot be read', async () => {
+    const stub = new Stub({ lead: SPEC_A() }, [A]);
+    const unreadable = deps(
+      stub,
+      {},
+      () => async () =>
+        ({
+          ok: true as const,
+          status: 200,
+          text: '<html>',
+          json: undefined,
+        }) as never,
+    );
+    const result = await runRequestTool({ operation: OP, input: INPUT }, unreadable);
+    expect(result.envelope).toMatchObject({ status: 'failed', routingPaymentSent: true });
+    expect(result.summary).toContain(
+      'The routing fee may have been paid. Check `eververb balance` before you run it again.',
+    );
+  });
+
+  it('keeps a payment that may have left when the re-send is refused', async () => {
+    const stub = new Stub({ lead: SPEC_A() }, [A]);
+    let n = 0;
+    const d = deps(stub, {}, () => async () => {
+      throw n++ === 0
+        ? new RouteSkipped(PAYMENT_FAILED, { sent: true })
+        : new RouteSkipped('budget_reached');
+    });
+    const result = await runRequestTool({ operation: OP, input: INPUT }, d);
+    expect(result.envelope).toMatchObject({ status: 'native', routingPaymentSent: true });
+    expect(result.summary).not.toContain('Nothing was routed');
+  });
+
+  it('tells a person whose approval the fee could not use that it is used up', async () => {
+    await writeFile(
+      join(dir, 'config.json'),
+      JSON.stringify({ maxAutoSpend: '4000', sessionBudget: '5000000' }),
+    );
+    const stub = new Stub({ lead: SPEC_A() }, [A]);
+    const d = deps(stub, { approves: true }, () => async () => {
+      throw new RouteSkipped('limit_below_deposit');
+    });
+    const stopped = await runRequestTool({ operation: OP, input: INPUT }, d);
+    const quote = stopped.envelope.quote as { id: string; total: string; what: string };
+    const ran = await runApproveTool({ quote: quote.id, total: quote.total, what: quote.what }, d);
+    expect(String(ran.envelope.nextStep)).toContain(
+      'The approval is used, so a new call asks again.',
+    );
   });
 });

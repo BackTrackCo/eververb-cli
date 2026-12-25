@@ -126,9 +126,7 @@ describe('unpaidSentence', () => {
   });
 
   it('explains automatic unfunded routing without reopening checkout, while doctor retains its fix', () => {
-    expect(unpaidSentence('wallet_low', 'agent')).toContain(
-      'balance was too low for this routing fee',
-    );
+    expect(unpaidSentence('wallet_low', 'agent')).toContain('balance was too low for this call');
     // Answers that need no payment still come, so it never says routing stopped.
     expect(unpaidSentence('wallet_low')).not.toContain('not routing calls');
     expect(unpaidSentence('wallet_low', 'agent')).not.toMatch(
@@ -159,7 +157,7 @@ describe('unpaidSentence', () => {
   const EXPECTED: Record<string, string> = {
     no_wallet:
       'EverVerb could not pay the routing fee (this machine has no wallet). Free routing still works. Run `eververb doctor`.',
-    wallet_low: 'Your balance was too low for this routing fee. Free routing still works.',
+    wallet_low: 'Your balance was too low for this call. Free routing still works.',
     no_payer:
       'EverVerb could not pay the routing fee (the router charges it, and this session cannot pay it). Free routing still works. Run `eververb doctor`.',
     payment_failed:
@@ -167,11 +165,11 @@ describe('unpaidSentence', () => {
     limit_below_deposit:
       'EverVerb could not pay the routing fee (the per-call spend limit cannot cover the routing fee or its deposit). Free routing still works. Your balance is fine; this is the per-call limit. Ask your agent to raise it.',
     budget_reached:
-      "EverVerb could not pay the routing fee (today's spend limit is used up). Free routing still works. Your balance is fine, and adding funds would not help. The limit frees up as the 24 hours pass, or ask your agent to raise it.",
+      "EverVerb could not pay the routing fee (today's remaining spend limit does not cover this call). Free routing still works. Your balance is fine, and adding funds would not help. The limit frees up as the 24 hours pass, or ask your agent to raise it.",
     not_allowlisted:
       'EverVerb could not pay the routing fee (allowlistCreators does not include the router). Free routing still works. Run `eververb doctor`.',
     fee_above_ceiling:
-      'EverVerb could not pay the routing fee (the router asks more per call than this install agreed to pay). Free routing still works. Your usual tools still work.',
+      'EverVerb could not pay the routing fee (the fee is higher than the fee quoted for this call). Free routing still works. Your usual tools still work.',
   };
 
   it('keeps actionable reasons, with no funding imperative in automatic fallback', () => {

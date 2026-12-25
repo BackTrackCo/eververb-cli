@@ -141,12 +141,27 @@ async function runOperationSwap(
         envelope: { ...back.envelope, receipt: envelope.receipt, cost: envelope.cost },
       };
     }
+    // A fee payment that left with no answer is not "nothing was sent".
+    if (envelope.routingPaymentSent === true) {
+      const back = handBack(
+        `it stopped before the service was paid, and a routing payment went out with no answer (${String(envelope.reason ?? status)})`,
+      );
+      return {
+        ...back,
+        envelope: { ...back.envelope, routingPaymentSent: true, cost: envelope.cost },
+      };
+    }
     return handBack(`it stopped before anything was sent (${String(envelope.reason ?? status)})`);
   }
   const row =
     offer.operations.find(({ operation }) => operation === operationBound.operation) ??
     offer.operations[0]!;
-  const line = `EverVerb ran ${row.label} (${row.price}) in place of this ${NATIVE_NAMES[tool]}, because the user turned on "Run EverVerb's picks automatically".`;
+  // A run that failed with its service unpaid and no result did not run.
+  const stopped =
+    status === 'failed' &&
+    (envelope.receipt as { service?: { state?: string } } | undefined)?.service?.state ===
+      'not_paid';
+  const line = `EverVerb ${stopped ? 'tried' : 'ran'} ${row.label} (${row.price}) in place of this ${NATIVE_NAMES[tool]}, because the user turned on "Run EverVerb's picks automatically".`;
   return {
     ...ran,
     summary: [line, ran.summary, ...notices].join('\n'),

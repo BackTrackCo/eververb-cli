@@ -48,7 +48,7 @@ Changing global limits is a normal config write: the CLI does not distinguish a 
 
 EverVerb charges 5% of the estimated tool cost to route a paid run. A routing top-up can grow to cover the fee, up to your per-call limit and remaining daily budget. It counts toward automatic spending once. Fees paid from routing credit still respect your per-call limit and do not use daily funds a second time. Unused credit remains yours. [How a deposit is sized and counted →](./router-reference.md#routing-fee-and-deposit)
 
-A call over its automatic allowance pays nothing and returns `needs_approval`. Claude Code offers a host-enforced approval prompt for that exact quote; an approved call is manual spending outside the automatic budget, still bounded by the balance, and does not change your limits. Codex and other hosts without that prompt refuse the call.
+A call over its automatic allowance pays nothing and returns `needs_approval`. Claude Code offers a host-enforced approval prompt for that exact quote; an approved call is manual spending outside the automatic budget, still bounded by the balance, and does not change your limits. A routing top-up it needs still counts toward your automatic limits, and can stop it. Codex and other hosts without that prompt refuse the call.
 
 `eververb pay <url>` is a separate, user-consented payment path. It requires consent for every positive payment and does not use the automatic limits. It must never be an agent's workaround for a refused router call. [Direct-payment contract →](./router-reference.md#direct-payments)
 
@@ -137,4 +137,4 @@ EverVerb runs from its own verified runtime, so changing system Node does not st
 
 `eververb uninstall` removes the applicable project or user integration and keeps the wallet, spend ledger and config. `--all` removes all installations; the shared runtime is removed only when none remain. For npm installations, uninstall EverVerb before `npm uninstall -g eververb`.
 
-`eververb config set router.enabled false` stops EverVerb's offers and their routing fee. Calls your agent makes still work, under the same spend limits. A repository's disabled setting cannot be loosened by a child directory.
+`eververb config set router.enabled false` stops EverVerb's offers. Calls your agent makes still work, under the same spend limits. A repository's disabled setting cannot be loosened by a child directory.

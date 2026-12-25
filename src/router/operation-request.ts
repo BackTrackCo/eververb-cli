@@ -175,12 +175,17 @@ export async function requestRun(
       why: err.why,
       ...(err.quotedAtomic !== undefined ? { quotedAtomic: err.quotedAtomic } : {}),
       ...(err.answered ? { answered: true as const } : {}),
+      ...(err.sent ? { sent: true as const } : {}),
     };
   }
   if (deps.route === undefined && response.ok && response.status === 402) {
     return { status: 'skipped', why: NO_PAYER, answered: true };
   }
-  return readDecision(response, RunResponseSchema);
+  const read = readDecision(response, RunResponseSchema);
+  // An answer that arrived and cannot be read may be one the fee was paid for.
+  return read.status === 'failed' && response.ok && response.status < 400
+    ? { ...read, sent: true }
+    : read;
 }
 
 /**
@@ -207,10 +212,15 @@ export async function requestRunOnce(
   // not read the run as unpaid and pay a second routing fee.
   if (
     first.status === 'skipped' &&
-    first.why === DEADLINE_AFTER_PAYMENT_SENT &&
+    (first.why === DEADLINE_AFTER_PAYMENT_SENT || first.sent === true) &&
     again.status !== 'decided'
   ) {
-    return { status: 'skipped', why: DEADLINE_AFTER_PAYMENT_SENT, resent: true };
+    return {
+      status: 'skipped',
+      why: first.why,
+      ...(first.sent === true ? { sent: true as const } : {}),
+      resent: true,
+    };
   }
   return { ...again, resent: true };
 }
