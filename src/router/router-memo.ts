@@ -35,7 +35,8 @@ import { PRIVATE, writePrivate } from './store-files';
  * after it. An unreadable file reads as absent too: the cost of a lost memo is
  * one more call to the router.
  */
-export type RouterMemoKind = 'unreachable' | 'topping-up' | 'warm-absent' | 'operation-absent';
+export type RouterMemoKind =
+  'unreachable' | 'topping-up' | 'warm-absent' | 'operation-absent' | 'top-up-sent';
 
 export interface RouterMemo {
   /** When it was written, in epoch ms. */

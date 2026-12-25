@@ -10,6 +10,7 @@ import { toMoney } from '../lib/money';
 import { isDefaultDataDir, launcherDir, realOr, runtimeDir, samePath, tilde } from '../lib/paths';
 import { readRuntimeState, runtimeBuild, type RuntimeState } from '../lib/runtime-layout';
 import { resolveContextSettings } from '../lib/settings';
+import { ALLOWLIST_SENTENCE, holdsAllowlist } from './terms-notice';
 import { isNewer } from '../lib/update-check';
 import type { WalletProvider } from '../lib/wallet';
 import { createLocalProvider, type PassphraseOverrides } from '../lib/wallet/local';
@@ -278,6 +279,14 @@ export async function runRouterDoctor(
   );
   checks.push(spendCheck(settings.policy.maxAutoSpendAtomic, settings.policy.sessionBudgetAtomic));
   checks.push(experimentalCheck(settings.experimentalBazaar));
+  if (await holdsAllowlist(ctx.dataDir)) {
+    checks.push({
+      name: 'allowlistCreators',
+      status: 'warn',
+      required: false,
+      detail: ALLOWLIST_SENTENCE,
+    });
+  }
 
   let host: string | null;
   try {

@@ -6,6 +6,7 @@ import type { PaymentRequirements } from '@x402/core/types';
 import { toClientEvmSigner, type ClientEvmSigner } from '@x402/evm';
 import {
   BatchSettlementEvmScheme,
+  readChannelBalanceAndTotalClaimed,
   type BatchSettlementDepositStrategyContext,
 } from '@x402/evm/batch-settlement/client';
 import { FileClientChannelStorage } from '@x402/evm/batch-settlement/client/file-storage';
@@ -47,6 +48,7 @@ import {
   isUnreachable,
   isWarmAnswer,
   PAYMENT_FAILED,
+  TOP_UP_PENDING,
   PAYMENT_UNSUPPORTED,
   DEADLINE_AFTER_PAYMENT_SENT,
   ROUTE_PAID_PATH,
@@ -73,6 +75,7 @@ import {
 import type { Harness } from './names';
 import {
   claimRouterMemo,
+  clearRouterMemo,
   readRouterMemo,
   releaseRouterMemo,
   TOPPING_UP_MEMO_MS,
@@ -362,6 +365,7 @@ const ROUTING_SILENT: ReadonlySet<string> = new Set([
   TOPPING_UP,
   DEPOSIT_DEFERRED,
   TOP_UP_UNAVAILABLE,
+  TOP_UP_PENDING,
 ]);
 
 /** Top-up refusals that back the next one off nothing: contention, a
@@ -370,6 +374,7 @@ const NO_BACKOFF: ReadonlySet<string> = new Set([
   CHANNEL_BUSY,
   'busy',
   DEADLINE_AFTER_PAYMENT_SENT,
+  TOP_UP_PENDING,
   'no_call',
 ]);
 
@@ -377,6 +382,7 @@ interface Channel {
   payer: `0x${string}`;
   client: x402Client;
   http: x402HTTPClient;
+  signer: ClientEvmSigner;
 }
 
 /** Where the fee of one run, or of one call with no plan, stands against the limits. */
@@ -472,6 +478,23 @@ const sameTerms = (a: PaymentRequirements, b: PaymentRequirements): boolean =>
 const sentStop = (): RouteSkipped =>
   new RouteSkipped(DEADLINE_AFTER_PAYMENT_SENT, { answered: true });
 
+/** Past an authorization's last usable second: a block's time and a lagging read. */
+const TOP_UP_CHAIN_SLACK_MS = 5_000;
+
+/** Whether an answer to a signed deposit leaves it able to land: a settlement
+ *  the facilitator still has pending. An answered error otherwise settles
+ *  nothing; no answer at all proves nothing either way. */
+function mayStillLand(response: Response): boolean {
+  const header = response.headers.get('PAYMENT-RESPONSE');
+  if (header === null) return false;
+  try {
+    const settled = decodePaymentResponseHeader(header);
+    return !settled.success && reasonCode(settled.errorReason) === 'settlement_pending';
+  } catch {
+    return false;
+  }
+}
+
 /** A model lane's deposit the strategy reserved, and how far its paid request got. */
 interface Deposit {
   authorizer: SpendAuthorizer;
@@ -484,6 +507,10 @@ interface Deposit {
 
 /** What the call in progress brings to the SDK's callbacks. */
 interface Call {
+  /** The tool deposit just signed: who paid it, and how long it stays usable. */
+  topUp?: { payer: string; ttlMs: number };
+  /** A top-up this call sent that may still land. */
+  topUpPending?: boolean;
   host: string;
   /** The router's paid route, which a top-up this call starts goes to. */
   router: string;
@@ -1169,6 +1196,8 @@ export class RoutingPayer {
         }
         const deposit = paying ? call.deposits.find((d) => d.state === 'signed') : undefined;
         const count = paying && !this.deps.modelLane ? call.count : undefined;
+        const topUp = paying ? call.topUp : undefined;
+        if (paying) call.topUp = undefined;
         const previouslyPaid = call.paid;
         if (paying) call.paid = true;
         // FAIL CLOSED: a fee, or a model lane's deposit, counts from the moment
@@ -1184,6 +1213,21 @@ export class RoutingPayer {
             throw error;
           }
         }
+        // WRITTEN BEFORE IT LEAVES, so a lost answer or a killed process is
+        // still remembered.
+        if (topUp !== undefined) {
+          await claimRouterMemo(this.deps.dataDir, 'top-up-sent', call.router, {
+            now: this.now(),
+            ttlMs: topUp.ttlMs,
+            scope: topUp.payer,
+          });
+          call.topUpPending = true;
+        }
+        const settled = async () => {
+          if (topUp === undefined) return;
+          call.topUpPending = false;
+          await clearRouterMemo(this.deps.dataDir, 'top-up-sent', call.router, topUp.payer);
+        };
         let response: Response;
         try {
           response = await base(request, { signal });
@@ -1192,6 +1236,7 @@ export class RoutingPayer {
           // paid legs and failures from the network itself retain their exposure.
           if (error instanceof LocalSendBlocked) {
             call.paid = previouslyPaid;
+            await settled();
             if (deposit !== undefined) await this.releaseDeposit(deposit);
             if (count !== undefined) await this.uncountFee(count);
           } else if (count !== undefined) count.kept = true;
@@ -1199,6 +1244,7 @@ export class RoutingPayer {
         }
         // Only an answered error proves it did not settle: the server settles
         // nothing on a 4xx or 5xx.
+        if (!mayStillLand(response)) await settled();
         if (deposit !== undefined && response.status >= 400) await this.releaseDeposit(deposit);
         else if (deposit !== undefined) deposit.state = 'settled';
         if (count !== undefined && tookNoFee(response)) await this.uncountFee(count);
@@ -1240,7 +1286,8 @@ export class RoutingPayer {
       // A payment went out and the call's time ended before its answer did,
       // detached or with the body still arriving: no fault, it was charged.
       const late = call.detached === true || (call.paid && response.kind === 'timeout');
-      throw new RouteSkipped(late ? DEADLINE_AFTER_PAYMENT_SENT : PAYMENT_FAILED, {
+      const why = call.topUpPending === true ? TOP_UP_PENDING : PAYMENT_FAILED;
+      throw new RouteSkipped(late ? DEADLINE_AFTER_PAYMENT_SENT : why, {
         ...answered,
         ...(call.paid ? { sent: true } : {}),
       });
@@ -1248,6 +1295,10 @@ export class RoutingPayer {
     // Another session's call was in flight on the channel (nothing was
     // charged), or the facilitator found the wallet below the deposit: the
     // call is skipped. Any other refusal is a failed payment.
+    // A TOP-UP THAT MAY STILL LAND is money that may have left.
+    if (response.status === 402 && call.topUpPending === true) {
+      throw new RouteSkipped(TOP_UP_PENDING, { ...answered, sent: true });
+    }
     if (response.status === 402) {
       const error = call.channel === undefined ? undefined : paymentError(call.channel, response);
       throw new RouteSkipped(
@@ -1781,12 +1832,14 @@ export class RoutingPayer {
    * Only the fixed quote with no run defers to `warm`. It may replenish too little for
    * a more expensive answer. Fund either shortfall inline at the actual quote.
    */
-  private async deposit(ctx: BatchSettlementDepositStrategyContext): Promise<bigint> {
+  private async deposit(ctx: BatchSettlementDepositStrategyContext): Promise<bigint | false> {
     const call = this.call;
     if (call === null) this.refuse('no_call');
     // Before the memo read below, so the call's deadline cannot pass during
     // it. A deferred call ends at once, whatever its budget says.
     this.extend(call);
+    // `false` is the SDK's own "no deposit": it signs the voucher alone.
+    if (!this.deps.modelLane && (await this.heldOnChain(call, ctx))) return false;
     call.deposit = true;
     if (
       call.carrier !== true &&
@@ -1801,6 +1854,28 @@ export class RoutingPayer {
     return this.deps.modelLane
       ? this.countedDeposit(call, ctx, policy)
       : this.routingDeposit(call, ctx, policy);
+  }
+
+  /**
+   * WHAT THE CHAIN SAYS THE CHANNEL HOLDS, read before any tool deposit, as a
+   * refund reads it: the SDK's record learns a deposit only from the answer of
+   * the call that carried it. True when it already covers this fee, so none is
+   * signed. A read that fails signs nothing (`chain_unreadable`): it cannot
+   * tell a late top-up from none.
+   */
+  private async heldOnChain(
+    call: Call,
+    ctx: BatchSettlementDepositStrategyContext,
+  ): Promise<boolean> {
+    const signer = call.channel?.signer;
+    if (signer?.readContract === undefined) return false;
+    const [held] = await readChannelBalanceAndTotalClaimed(signer, ctx.channelId);
+    const payer = ctx.channelConfig.payer.toLowerCase();
+    if (held >= BigInt(ctx.maxClaimableAmount)) {
+      await clearRouterMemo(this.deps.dataDir, 'top-up-sent', call.router, payer);
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -1821,6 +1896,17 @@ export class RoutingPayer {
     if (exact && call.approved !== true) {
       this.refuse(policy.sessionBudgetAtomic === 0n ? 'budget_reached' : 'limit_below_deposit');
     }
+    // A TOP-UP SENT AND NOT YET ON CHAIN is waited for, never signed again,
+    // until its authorization can no longer be used.
+    const payer = ctx.channelConfig.payer.toLowerCase();
+    const out = await readRouterMemo(
+      this.deps.dataDir,
+      'top-up-sent',
+      call.router,
+      this.now(),
+      payer,
+    );
+    if (out !== null) this.refuse(TOP_UP_PENDING);
     const balance = await this.depositBalance(call, ctx.channelConfig.payer);
     if (balance < needed) this.refuse('wallet_low');
     const suggested = exact ? needed : CHANNEL_DEPOSIT_ATOMIC;
@@ -1839,6 +1925,11 @@ export class RoutingPayer {
     });
     if (amount === 0n) this.refuse('wallet_low');
     if (call.until - this.now() <= 0) this.refuse('busy');
+    // The authorization the SDK signs is usable for the quote's own timeout.
+    call.topUp = {
+      payer,
+      ttlMs: ctx.paymentRequirements.maxTimeoutSeconds * 1_000 + TOP_UP_CHAIN_SLACK_MS,
+    };
     return amount;
   }
 
@@ -2164,7 +2255,7 @@ export class RoutingPayer {
           (offer) => BigInt(offer.amount) === this.call?.quoted,
         ),
       );
-    this.channel = { payer, client, http: new x402HTTPClient(client) };
+    this.channel = { payer, client, http: new x402HTTPClient(client), signer };
     return this.channel;
   }
 }

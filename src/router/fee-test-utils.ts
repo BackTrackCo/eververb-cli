@@ -114,6 +114,11 @@ export class FakeRouter {
   hold: Promise<void> | null = null;
   /** Called as a paid request starts holding its channel, by `delayMs` or `hold`. */
   onDelayArmed?: () => void;
+  /** Every deposit's settle answers `settlement_pending`, with a transaction
+   *  and no receipt for the call: `landed` has the money on chain at once,
+   *  `in_flight` only after {@link land}. */
+  settlementPending: 'landed' | 'in_flight' | null = null;
+  private readonly inFlight: (() => void)[] = [];
   /** The body a settled paid call answers with. */
   body: unknown = NATIVE;
   /** The wallet the facilitator verifies a deposit against; null checks nothing. */
@@ -255,6 +260,23 @@ export class FakeRouter {
         return this.error(url.toString(), this.insufficientError);
       }
     }
+    if (payload.type === 'deposit' && this.settlementPending !== null) {
+      const land = () => {
+        channel.balance += BigInt(payload.deposit!.amount);
+        this.deposits += 1;
+        this.depositedOn.push(warm ? 'warm' : 'call');
+      };
+      if (this.settlementPending === 'landed') land();
+      else this.inFlight.push(land);
+      return json({}, 402, {
+        'PAYMENT-RESPONSE': encodePaymentResponseHeader({
+          success: false,
+          errorReason: 'settlement_pending',
+          transaction: `0x${'ab'.repeat(32)}`,
+          network: NETWORK,
+        }),
+      });
+    }
     // `warm` is answered in code, with no gate, and settles at $0.
     const charge = warm ? 0n : this.charged(matched);
     channel.pending = true;
@@ -300,6 +322,11 @@ export class FakeRouter {
     });
   };
 
+  /** The pending deposits reach the chain. */
+  land(): void {
+    for (const land of this.inFlight.splice(0)) land();
+  }
+
   private async exact(request: Request, url: string, signature: string | null): Promise<Response> {
     const run = String(((await request.clone().json()) as { run?: unknown }).run);
     // A settled run is served at $0, and a payment sent with it is not read.
@@ -336,6 +363,21 @@ export class FakeRouter {
     if (this.used.has(authorization.nonce)) return this.error(url, 'nonce_already_used');
     if (this.walletAtomic !== null && BigInt(amount) > this.walletAtomic) {
       return this.error(url, this.insufficientError);
+    }
+    if (this.settlementPending !== null) {
+      // The router holds the run open, so it is served to no later ask.
+      this.openRuns.add(run);
+      const land = () => this.used.add(authorization.nonce);
+      if (this.settlementPending === 'landed') land();
+      else this.inFlight.push(land);
+      return json({}, 402, {
+        'PAYMENT-RESPONSE': encodePaymentResponseHeader({
+          success: false,
+          errorReason: 'settlement_pending',
+          transaction: `0x${'ab'.repeat(32)}`,
+          network: NETWORK,
+        }),
+      });
     }
     if (this.refuseSettle) {
       this.openRuns.add(run);

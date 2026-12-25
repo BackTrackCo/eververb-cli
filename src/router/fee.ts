@@ -281,6 +281,10 @@ export function unpaid(why: string): { reason: string; fix: string } | null {
 export const WALLET_LOW_SENTENCE =
   'Your balance was too low for this call. Free routing still works.';
 
+/** A call stopped with a top-up out ({@link TOP_UP_PENDING}): it says no "nothing was paid". */
+export const TOP_UP_PENDING_SENTENCE =
+  'A routing top-up may be on its way, so this call was not routed and no service was paid. A later call uses it once it arrives, and `eververb refund` returns what no fee used.';
+
 /**
  * The one line the user sees, once per session and reason, when a call was not
  * paid. Its reader picks the fix (B1): the person's by default; for the model

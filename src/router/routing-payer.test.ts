@@ -1359,7 +1359,7 @@ describe('RoutingPayer', () => {
         throw new TypeError('fetch failed');
       },
     ],
-  ])('writes nothing for a top-up deposit after %s', async (_label, answer) => {
+  ])('writes nothing for a top-up deposit after %s', async (label, answer) => {
     const router = new FakeRouter();
     const fetchImpl = paidAnswer(router, answer);
     const p = payer(router, { fetchImpl });
@@ -1370,7 +1370,10 @@ describe('RoutingPayer', () => {
       { ctx: ctx(), baseUrl: BASE, fetchImpl, timeoutMs: 3_500, route },
     );
     // The top-up's deposit failed, and the call that waited on it says so.
-    expect(skippedWhy(outcome, router)).toBe('payment_failed');
+    // With no answer, the deposit may still land, and the skip says so.
+    expect(skippedWhy(outcome, router)).toBe(
+      label === 'a lost answer' ? 'top_up_pending' : 'payment_failed',
+    );
     expect(await readSpendSummary(dir, { now: () => clock })).toMatchObject({
       committedAtomic: '0',
       reservations: [],
