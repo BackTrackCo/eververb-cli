@@ -368,6 +368,10 @@ function showOperation(operation: Operation): RequestToolResult {
       : `Price: about ${usd(expected + fee)} a run (${usd(expected)} for the service and ${usd(fee)} routing fee), up to ${usd(max + fee)}. Reading an operation is free. Nothing has been paid.`,
     inputs.length > 0 ? `Inputs:\n${inputs.join('\n')}` : 'Inputs: none.',
   ];
+  // The same lines, in the same place, as a tool's spec read.
+  if (operation.example !== undefined)
+    lines.push(`Example input: ${JSON.stringify(operation.example)}`);
+  if (operation.returns !== undefined) lines.push(`Returns: ${operation.returns}`);
   const call = `request({operation: ${JSON.stringify(operation.id)}, input: {...}})`;
   lines.push(`To run it, call ${call} with the inputs above. Nothing has been paid.`);
   return {
@@ -379,6 +383,8 @@ function showOperation(operation: Operation): RequestToolResult {
       label: operation.label,
       does: operation.does,
       input: operation.input,
+      ...(operation.example !== undefined ? { example: operation.example } : {}),
+      ...(operation.returns !== undefined ? { returns: operation.returns } : {}),
       price: {
         expected: usd(expected),
         routingFee: usd(fee),

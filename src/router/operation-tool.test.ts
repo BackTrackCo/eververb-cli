@@ -518,6 +518,21 @@ describe("an operation run returns the service's own result", () => {
     for (const name of NAMES) expect(textOf(read)).not.toContain(name);
   });
 
+  it('shows what comes back and an example input, as a tool spec read does', async () => {
+    const stub = new Stub(
+      {
+        lead: SPEC_A(),
+        operationsById: {
+          [OP]: { ...OPERATION, returns: 'JSON {posts[]}', example: { query: 'x402' } },
+        },
+      },
+      [A],
+    );
+    const read = await runRequestTool({ operation: OP }, deps(stub));
+    expect(read.summary).toContain('Example input: {"query":"x402"}\nReturns: JSON {posts[]}\n');
+    expect(read.envelope).toMatchObject({ returns: 'JSON {posts[]}', example: { query: 'x402' } });
+  });
+
   it('passes the approved fee to the payer as its limit', async () => {
     const stub = new Stub({ lead: SPEC_A() }, [A]);
     const d = deps(stub);

@@ -40,6 +40,9 @@ export const OperationSchema = z.object({
   price: z.object({ expectedAtomic: Digits, maxAtomic: Digits, feeAtomic: Digits }),
   free: z.boolean(),
   kind: z.string().min(1).max(120),
+  /** What comes back, and one input to send. */
+  returns: z.string().min(1).max(500).optional(),
+  example: z.record(z.string(), z.unknown()).optional(),
 });
 export type Operation = z.infer<typeof OperationSchema>;
 
