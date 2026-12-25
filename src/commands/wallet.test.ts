@@ -1282,12 +1282,20 @@ describe('the wallet commands on a signed-in computer', () => {
     expect(res.data).not.toHaveProperty('passphraseSource');
   });
 
-  it('create --replace refuses and leaves the record as it is', async () => {
+  // Without --replace too: "a wallet already exists, run --replace" would be
+  // a fix that leads to a second refusal.
+  it.each([
+    ['create', {}],
+    ['create --replace', { replace: true }],
+  ])('%s refuses, says why, and leaves the record as it is', async (_command, flags) => {
     await signIn();
     const before = await readFile(walletFile(), 'utf8');
-    const err = await catchCliError(runWalletCreate(makeCtx(), { ...offline, replace: true }));
+    const err = await catchCliError(runWalletCreate(makeCtx(), { ...offline, ...flags }));
     expect(err.code).toBe('REFUSED');
-    expect(err.fix).toContain('Nothing was changed');
+    expect(err.message).toBe(
+      'This computer is signed in, and this command works only on a wallet saved on this computer.',
+    );
+    expect(err.fix).not.toContain('--replace');
     expect(await readFile(walletFile(), 'utf8')).toBe(before);
   });
 

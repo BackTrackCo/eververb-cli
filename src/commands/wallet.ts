@@ -28,6 +28,8 @@ import {
 } from '../lib/wallet';
 import {
   readWalletRecord,
+  recordNamesSignedIn,
+  signedInRefusal,
   walletExistsError,
   walletFileExists,
   type WalletRecord,
@@ -229,6 +231,9 @@ async function createWalletLocked(
       return result(await createLocalWallet(dir, passphraseFor));
     }
 
+    // A signed-in computer says so at once: the "already exists" fix would
+    // send the person to `--replace`, which refuses it anyway.
+    if (await recordNamesSignedIn(dir)) throw signedInRefusal();
     if (opts.replace !== true) throw walletExistsError(dir);
     const preserved = await verifyAndPreserveOutgoingWallet({
       dir,
