@@ -26,6 +26,8 @@ const ALL: Array<UnlockReason | 'wallet_locked'> = [
   'env_passphrase_wrong',
   'keychain_locked',
   'unlock_timeout',
+  'signed_out',
+  'sign_in_unfinished',
   'wallet_locked',
 ];
 

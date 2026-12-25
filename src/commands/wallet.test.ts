@@ -16,6 +16,8 @@ import { readPassphraseRecord } from '../lib/passphrase-record';
 import { NO_KEYRING_LINE, REPAIR_CLAUSE, REPAIR_IN_TERMINAL } from '../lib/wallet-unlock';
 import { readUnlockRecord } from '../router/router-observation';
 import { FUNDING_LINE, payerDir } from '../router/fee';
+import { writeWalletRecord } from '../lib/wallet/store';
+import { signedInRecord } from '../lib/wallet/test-support';
 
 // Balance is the only path that hits the chain; mock the RPC read so the whole
 // suite stays offline and deterministic. viem's key derivation stays real.
@@ -1255,5 +1257,68 @@ describe('runWalletBalance', () => {
 describe('REPAIR_DONE_LINE', () => {
   it('says to start a new Claude Code session, the one restart instruction', () => {
     expect(REPAIR_DONE_LINE).toBe('Passphrase saved; start a new Claude Code session to verify.');
+  });
+});
+
+// The wallet commands were written for a key file. On a signed-in computer the
+// record holds this computer's key for a balance: none of them may show that
+// key's custody, ask for its passphrase, or replace the record.
+describe('the wallet commands on a signed-in computer', () => {
+  async function signIn() {
+    const record = await signedInRecord(generatePrivateKey());
+    await writeWalletRecord(dataDir, record);
+    return record;
+  }
+
+  it('show names the balance address and says signed in, with no line about a key', async () => {
+    const record = await signIn();
+    const res = await runWalletShow(makeCtx());
+    expect(res.humanLines).toEqual([
+      `Address: ${record.address}`,
+      'Signed in: this computer pays from this balance',
+    ]);
+    expect(res.data).toMatchObject({ address: record.address, provider: 'crossmint' });
+    expect(res.data).not.toHaveProperty('keyStorage');
+    expect(res.data).not.toHaveProperty('passphraseSource');
+  });
+
+  // Without --replace too: "a wallet already exists, run --replace" would be
+  // a fix that leads to a second refusal.
+  it.each([
+    ['create', {}],
+    ['create --replace', { replace: true }],
+  ])('%s refuses, says why, and leaves the record as it is', async (_command, flags) => {
+    await signIn();
+    const before = await readFile(walletFile(), 'utf8');
+    const err = await catchCliError(runWalletCreate(makeCtx(), { ...offline, ...flags }));
+    expect(err.code).toBe('REFUSED');
+    expect(err.message).toBe(
+      'This computer is signed in, and this command works only on a wallet saved on this computer.',
+    );
+    expect(err.fix).not.toContain('--replace');
+    expect(await readFile(walletFile(), 'utf8')).toBe(before);
+  });
+
+  it('repair refuses and never asks for a passphrase', async () => {
+    await signIn();
+    let asked = false;
+    const err = await catchCliError(
+      runWalletRepair(terminalCtx(), {
+        home: '/nonexistent-home',
+        readText: async () => null,
+        env: {},
+        passphrase: {
+          platform: 'darwin',
+          isTTY: true,
+          exec: silentKeychain,
+          prompt: async () => {
+            asked = true;
+            return PASSPHRASE;
+          },
+        },
+      }),
+    );
+    expect(err.code).toBe('REFUSED');
+    expect(asked).toBe(false);
   });
 });

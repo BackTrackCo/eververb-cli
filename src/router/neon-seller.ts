@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { MAX_CHANNEL_DEPOSIT_ATOMIC } from './fee';
 import { x402Client } from '@x402/core/client';
-import { toClientEvmSigner } from '@x402/evm';
 import {
   BatchSettlementEvmScheme,
   readChannelBalanceAndTotalClaimed,
@@ -12,9 +11,10 @@ import {
 } from '@x402/evm/batch-settlement/client';
 import { FileClientChannelStorage } from '@x402/evm/batch-settlement/client/file-storage';
 import { wrapFetchWithPayment } from '@x402/fetch';
-import { encodeAbiParameters, keccak256, parseAbi, type Hex, type TypedDataDefinition } from 'viem';
+import { encodeAbiParameters, keccak256, parseAbi, type Hex } from 'viem';
 import { CliError } from '../lib/errors';
 import { chainCheckedStorage } from './channel-record';
+import { channelSigners } from './channel-signers';
 import type { NeonTerms } from './neon-terms';
 import { pinnedFetch, type PinnedFetchOptions } from './pinned-fetch';
 import type { SpendAuthorizer } from '../lib/wallet/spend';
@@ -473,16 +473,12 @@ export class BatchSeller {
   }> {
     const signer = await this.options.provider.getSigner();
     const read = this.options.readContract;
-    const clientSigner = toClientEvmSigner(
-      {
-        address: signer.address,
-        signTypedData: (message) => {
-          signal.throwIfAborted();
-          return signer.signTypedData(message as unknown as TypedDataDefinition);
-        },
-      },
+    const signers = channelSigners(
+      signer,
+      () => signal.throwIfAborted(),
       read ? { readContract: (args) => read(args, 5_000) as never } : undefined,
     );
+    const clientSigner = signers.payer;
     const payer = signer.address.toLowerCase();
     const files = new FileClientChannelStorage({
       directory: join(channelDirectory(this.options.dataDir, this.options.terms), payer),
@@ -496,6 +492,7 @@ export class BatchSeller {
           )
         : files;
     const scheme = new BatchSettlementEvmScheme(clientSigner, {
+      ...signers.scheme,
       ...(this.options.salt ? { salt: this.options.salt } : {}),
       storage,
       depositStrategy: (ctx) => {

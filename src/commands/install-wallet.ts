@@ -1,8 +1,8 @@
 import { CliError } from '../lib/errors';
 import { confirmChoice } from '../lib/clack';
 import { emitNotice } from '../lib/output';
-import { describeWallet, verifyLocalWallet } from '../lib/wallet';
-import { createLocalProvider, type PassphraseOverrides } from '../lib/wallet/local';
+import { contextWalletChain, createWalletProvider, describeWallet } from '../lib/wallet';
+import type { PassphraseOverrides } from '../lib/wallet/local';
 import { walletFileExists } from '../lib/wallet/store';
 import {
   classifyUnlockError,
@@ -349,12 +349,15 @@ export async function defaultWalletSigning(
   const env = deps.env ?? process.env;
   const verify = async (e: NodeJS.ProcessEnv): Promise<SignVerdict> => {
     try {
+      // The wallet this data dir holds, whichever kind: a signed-in computer
+      // is verified as one, never read as a wallet saved here.
       return signFromVerification(
-        await verifyLocalWallet({
+        await createWalletProvider({
           dir: ctx.dataDir,
           env: e,
           ...(deps.walletPassphrase !== undefined ? { passphrase: deps.walletPassphrase } : {}),
-        }),
+          chain: contextWalletChain(ctx),
+        }).verify?.(),
       );
     } catch (err) {
       // A malformed key or an unreadable wallet.json throws a classified
@@ -426,7 +429,7 @@ function errorText(err: unknown): string {
 async function existingWalletAddress(ctx: CommandContext, deps: WalletDeps): Promise<string> {
   return (
     await describeWallet(
-      createLocalProvider({
+      createWalletProvider({
         dir: ctx.dataDir,
         env: deps.env ?? process.env,
         passphrase: { ...deps.walletPassphrase, isTTY: false },

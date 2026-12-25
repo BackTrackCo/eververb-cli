@@ -72,7 +72,7 @@ export const BALANCE_READ_MS = 5_000;
 export async function balanceReader(
   ctx: CommandContext,
   opts: ResolveWalletProviderOptions & { rpcFetchImpl?: typeof fetch } = {},
-): Promise<{ address: `0x${string}`; read: () => Promise<bigint> }> {
+): Promise<{ address: `0x${string}`; provider: string; read: () => Promise<bigint> }> {
   const provider = resolveWalletProvider(ctx, opts);
   const desc = await describeWallet(provider);
   const { rpcUrl } = await resolveContextSettings(ctx);
@@ -86,7 +86,7 @@ export async function balanceReader(
       fix: 'Check your network, or set a working RPC with `eververb config set rpcUrl <url>`.',
     });
   };
-  return { address: desc.address, read };
+  return { address: desc.address, provider: desc.provider, read };
 }
 
 export async function runBalance(

@@ -13,7 +13,13 @@ import {
   SendRevertedError,
   USDC_ADDRESS,
 } from '../lib/usdc';
-import { describeWallet, resolveWalletProvider, type WalletProvider } from '../lib/wallet';
+import {
+  cannotSendError,
+  describeWallet,
+  resolveWalletProvider,
+  SIGNED_IN_PROVIDER,
+  type WalletProvider,
+} from '../lib/wallet';
 import type { CommandContext, CommandResult } from '../context';
 
 /**
@@ -71,6 +77,9 @@ export async function runSend(
   );
   // Address + posture only; surfaces WALLET_MISSING. No key material yet.
   const desc = await describeWallet(provider);
+  // A signed-in balance is a wallet contract: this computer cannot send a
+  // transaction from it. Said before the balance, the gas or a question.
+  if (desc.provider === SIGNED_IN_PROVIDER) throw cannotSendError();
   if (to.toLowerCase() === desc.address.toLowerCase()) {
     throw new CliError('USAGE', 'The recipient is this wallet itself.', {
       fix: 'Pass the destination wallet address, not the sending one.',

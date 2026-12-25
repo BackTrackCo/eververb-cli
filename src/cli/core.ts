@@ -360,7 +360,7 @@ Examples:
     'wallet',
     'create, show, fund, repair and send from the local wallet',
   ).description(
-    'Manage the local x402 payment wallet the router and `eververb pay` spend from. The private key is generated on this machine, stored encrypted, and never printed.',
+    'Manage the x402 payment wallet the router and `eververb pay` spend from. The private key of a wallet saved on this computer is generated here, stored encrypted, and never printed.',
   );
   addGlobalFlags(wallet.command('create'))
     .summary('create a new local wallet')
@@ -403,9 +403,9 @@ Examples:
     });
   addGlobalFlags(wallet.command('show'))
     .alias('address')
-    .summary('show the wallet address and key source')
+    .summary('show the wallet address and what signs for it')
     .description(
-      'Print the active wallet address and where its key comes from. The private key is never printed, by any flag. At a terminal it also draws the address as a QR code for a phone wallet to scan.',
+      'Print the active wallet address and what this computer signs with. The private key is never printed, by any flag. At a terminal it also draws the address as a QR code for a phone wallet to scan.',
     )
     .option('--no-qr', 'print the address without the QR code')
     .action(async function (this: Command) {

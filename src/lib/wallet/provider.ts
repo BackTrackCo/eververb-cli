@@ -26,6 +26,12 @@ export interface WalletDescription {
   provider: string;
   credentialSource: CredentialSource;
   policyEnforcement: PolicyEnforcement;
+  /**
+   * The address the saved passphrase is filed under, when that is not
+   * `address`: a signed-in computer files it under its own key's address.
+   * Absent for a local wallet, whose passphrase is filed under `address`.
+   */
+  passphraseAccount?: Address;
 }
 
 /**
@@ -76,6 +82,21 @@ export interface EverVerbSigner {
   signMessage(args: { message: string }): Promise<Hex>;
   signTypedData(args: TypedDataDefinition): Promise<Hex>;
   signTransaction(tx: TransactionSerializable): Promise<Hex>;
+  /**
+   * Present only when `address` is a wallet contract and this computer signs
+   * for it with its own key (the signed-in provider). A routing-fee channel
+   * names this key as the one that authorizes its vouchers, so a voucher is a
+   * plain signature a seller checks without a chain read, while deposits still
+   * come from `address`. Absent for a local wallet, whose one key does both,
+   * and every caller treats absence as today's setup.
+   */
+  voucherSigner?: VoucherSigner;
+}
+
+/** The plain signer of a fee channel's vouchers. It signs nothing else. */
+export interface VoucherSigner {
+  address: Address;
+  signTypedData(args: TypedDataDefinition): Promise<Hex>;
 }
 
 /**

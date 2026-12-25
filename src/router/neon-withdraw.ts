@@ -132,7 +132,8 @@ export async function channelConfigOf(
   }
   const config = {
     payer: wallet,
-    payerAuthorizer: wallet,
+    // Who signs the channel's vouchers: the wallet, or this computer's key for a signed-in balance.
+    payerAuthorizer: getAddress(deps.signer.voucherSigner?.address ?? deps.signer.address),
     receiver: getAddress(terms.payTo),
     receiverAuthorizer: getAddress(receiverAuthorizer),
     token: getAddress(terms.asset),
