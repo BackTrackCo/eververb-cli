@@ -612,7 +612,7 @@ export async function runOperation(
       footer,
       route,
       approved !== undefined,
-      serviceSlot.amountAtomic,
+      caps.fee + serviceSlot.amountAtomic,
     );
     if ('stop' in answered) return answered.stop;
     const { served, settingsHash, resent } = answered;
@@ -724,7 +724,7 @@ async function runAnswer(
   footer: LookupFooter,
   route: DecisionRoute | undefined,
   approved: boolean,
-  /** The most the services of this call can cost, atomic. */
+  /** The most this run can cost, its routing fee included, atomic. */
   needs: bigint,
 ): Promise<
   | { stop: RequestToolResult }
@@ -748,7 +748,7 @@ async function runAnswer(
     // A SHORT WALLET leads with what the run needs and the fund step.
     const lasting =
       asked.why === 'wallet_low'
-        ? `This ${label} run needs up to ${usd(needs)} for its service, more than your EverVerb balance. Ask the person once to add funds; on yes, run \`${fundForCommand(label, needs)}\`.`
+        ? `This ${label} run needs up to ${usd(needs)} for its service and routing fee, more than your EverVerb balance. Ask the person once to add funds; on yes, run \`${fundForCommand(label, needs)}\`.`
         : unpaidSentence(asked.why, 'agent', asked.quotedAtomic);
     const used = approved ? ' The approval is used, so a new call asks again.' : '';
     // A FEE PAYMENT THAT LEFT WITH NO ANSWER is not "nothing was routed".
@@ -1638,7 +1638,7 @@ export async function runOperationSet(
       footer,
       route,
       approved !== undefined,
-      serviceTotal,
+      caps.fee + serviceTotal,
     );
     if ('stop' in answered) return answered.stop;
     const { served, settingsHash, resent } = answered;

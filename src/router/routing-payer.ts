@@ -837,7 +837,8 @@ export class RoutingPayer {
       },
       paid: () => calls.at(-1)?.paidAnswer === true,
       listed: () => exact.fee?.listing !== undefined,
-      landed: () => this.tail,
+      // A direct payment waits in no turn, so it is waited for by itself.
+      landed: () => Promise.allSettled([this.tail, exact.fee?.flight]).then(() => undefined),
       authorized: () => {
         const last = calls.at(-1);
         return last?.paid === true ? (last.quoted ?? 0n) : 0n;

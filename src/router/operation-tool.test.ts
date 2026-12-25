@@ -299,7 +299,9 @@ class Stub {
             run,
             operation: String(body?.operation ?? OP),
             expiresAt,
-            routingFeeAtomic: String(250 * members.length),
+            routingFeeAtomic: String(
+              BigInt(this.answer.runFeeAtomic ?? '250') * BigInt(members.length),
+            ),
             calls: members.map((m, i) => ({
               ...(m.key !== undefined ? { key: m.key } : {}),
               label: `member ${i}`,
@@ -2125,9 +2127,13 @@ describe('an operation run whose routing fee is an `exact` payment', () => {
   const wallet = privateKeyToAccount(generatePrivateKey());
 
   /** `stub`, its paid route asking one `exact` payment of $0.05, paid by a real payer. */
-  function exactRun(lose = false) {
-    const fake = new FakeRouter({ amount: '50000', exact: true });
-    const stub = new Stub({ lead: SPEC_A(), runFeeAtomic: '50000' }, [A]);
+  function exactRun(lose = false, takes = 1, walletAtomic?: bigint) {
+    const fake = new FakeRouter({ amount: String(50_000 * takes), exact: true });
+    if (walletAtomic !== undefined) fake.walletAtomic = walletAtomic;
+    const set = takes > 1 ? { set: [{ spec: SPEC_A() }] } : {};
+    const stub = new Stub({ lead: SPEC_A(), runFeeAtomic: '50000', ...set }, [A]);
+    /** The paid records on disk as each signed request arrives. */
+    const listed: unknown[] = [];
     stub.answer.operationsById = {
       [OP]: { ...OPERATION, price: { ...OPERATION.price, feeAtomic: '50000' } },
     };
@@ -2139,6 +2145,7 @@ describe('an operation run whose routing fee is an `exact` payment', () => {
       if (lose && signed > 0) return new Response('{}', { status: 503 });
       if (!new Headers(init?.headers).has('payment-signature')) return fake.fetch(input, init);
       signed += 1;
+      listed.push(await readPaidRecords(dir));
       if (lose) throw new TypeError('fetch failed');
       const answer = await inner(input, init);
       const headers = new Headers(answer.headers);
@@ -2158,8 +2165,42 @@ describe('an operation run whose routing fee is an `exact` payment', () => {
       route: (...args: Parameters<NonNullable<RequestToolDeps['route']>>) =>
         payer.routeFor(...args),
     };
-    return { stub, payer, d, signed: () => signed };
+    return { stub, payer, d, listed, signed: () => signed };
   }
+
+  it('pays the fee of a set once, listed before it is sent', async () => {
+    const { payer, d, listed, signed } = exactRun(false, 2);
+    const result = await runRequestTool({ operation: OP, count: 2, input: INPUT }, d);
+    await payer.idle();
+    expect(result.envelope).toMatchObject({
+      status: 'fulfilled',
+      receipt: { routingFee: { amount: '$0.1', paid: true } },
+    });
+    expect(signed()).toBe(1);
+    expect(listed).toMatchObject([[{ capabilityId: 'routing-fee', settlement: 'unknown' }]]);
+    expect((await readSpendSummary(dir))?.committedAtomic).toBe('110000');
+  });
+
+  it('signs one fee for a set whose answer is lost', async () => {
+    const { stub, payer, d, signed } = exactRun(true, 2);
+    const result = await runRequestTool({ operation: OP, count: 2, input: INPUT }, d);
+    await payer.idle();
+    expect(result.envelope).toMatchObject({ status: 'native', routingPaymentSent: true });
+    expect(signed()).toBe(1);
+    expect(stub.totalSignatures()).toBe(0);
+    expect((await readSpendSummary(dir))?.committedAtomic).toBe('100000');
+  });
+
+  it('asks for the whole run when the wallet covers only the service', async () => {
+    const { stub, payer, d, signed } = exactRun(false, 1, 20_000n);
+    const result = await runRequestTool({ operation: OP, input: INPUT }, d);
+    await payer.idle();
+    expect(result.summary).toContain(
+      'This X post search run needs up to $0.0555 for its service and routing fee, more than your EverVerb balance. Ask the person once to add funds; on yes, run `eververb fund 5 --for "X post search" --price 0.0555`.',
+    );
+    expect(signed()).toBe(0);
+    expect(stub.totalSignatures()).toBe(0);
+  });
 
   it('pays the fee once from the wallet and counts it with the service', async () => {
     const { payer, d, signed } = exactRun();

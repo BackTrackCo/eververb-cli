@@ -2520,6 +2520,29 @@ describe('a routing fee paid with `exact`', () => {
     ]);
   });
 
+  it('has not landed while a direct payment is still out', async () => {
+    holdTime();
+    const router = exactRouter();
+    let release!: () => void;
+    router.hold = new Promise((resolve) => (release = resolve));
+    const armed = delayArmed(router);
+    const p = payer(router);
+    const route = runRoute(p);
+    const first = why(sendRun(route, router.fetch, { timeoutMs: 3_500 }));
+    await armed;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await first).toBe(DEADLINE_AFTER_PAYMENT_SENT);
+
+    let landed = false;
+    const waiting = route.landed!().then(() => (landed = true));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(landed).toBe(false);
+    router.hold = null;
+    release();
+    await waiting;
+    await p.idle();
+  });
+
   it('waits for no top-up of the routing balance', async () => {
     const batch = new FakeRouter();
     let release!: () => void;
