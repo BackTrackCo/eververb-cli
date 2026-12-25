@@ -274,6 +274,11 @@ export async function aliveMain(opts: {
   /** Test seams: the harness event and the stream the answer goes to. */
   readEvent?: () => Promise<string>;
   stdout?: Pick<NodeJS.WritableStream, 'write'>;
+  /**
+   * The plugin's own copy only (`plugin-inside.ts`): rewrites the line the
+   * person reads so its commands name the plugin's launcher by full path.
+   */
+  person?: (text: string) => string;
 }): Promise<void> {
   const raw = await (opts.readEvent ?? (() => readStdin(1_000)))().catch(() => '');
   const event = parseEvent(raw);
@@ -290,8 +295,10 @@ export async function aliveMain(opts: {
           ...(opts.env !== undefined ? { env: opts.env } : {}),
         }).catch(() => null)
       : null;
-  const payload = answer ?? (notice !== null ? { systemMessage: notice } : null);
-  if (payload === null) return;
+  const said = answer ?? (notice !== null ? { systemMessage: notice } : null);
+  if (said === null) return;
+  const payload =
+    opts.person !== undefined ? { ...said, systemMessage: opts.person(said.systemMessage) } : said;
   const out = opts.stdout ?? process.stdout;
   await new Promise<void>((resolve) => {
     try {

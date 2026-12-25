@@ -1,8 +1,10 @@
+import { fileURLToPath } from 'node:url';
 import { Command, CommanderError, Option } from 'commander';
 import { z } from 'zod';
 import pkg from '../package.json';
 import { CliError } from './lib/errors';
 import { dataDir } from './lib/paths';
+import { isPluginCopy } from './lib/plugin-copy';
 import { noteBaseUrlFlag } from './lib/install-identity';
 import { PERMISSIONS_DOC_URL } from './lib/permissions';
 import { defaultIo, emitFailure, emitSuccess } from './lib/output';
@@ -168,12 +170,16 @@ export function buildProgram(io: Io, setExit: (code: number) => void): Command {
     // the command body: the nudge fires after the body has already thrown its
     // refusal.
     const refreshRun = command === 'install' && cmd.optsWithGlobals().refresh === true;
+    // The copy inside the Claude Code plugin is updated by Claude Code, so a
+    // nudge to a newer npm release, or its `updateAvailable`, would be advice
+    // nobody can act on.
+    const insidePlugin = isPluginCopy(fileURLToPath(new URL('.', import.meta.url)));
     // Read BEFORE the envelope, from the last check's cache only: this is the
     // agent's copy of the nudge, and it must not cost a network call or a delay.
     // `update` is excluded for the same reason the nudge is — its own envelope
     // has just answered the question.
     const updateAvailable =
-      command === 'update' ? null : await readUpdateSignal(dataDir(process.env));
+      command === 'update' || insidePlugin ? null : await readUpdateSignal(dataDir(process.env));
     try {
       const ctx = buildContext(cmd, io);
       const result = await run(ctx);
@@ -194,7 +200,7 @@ export function buildProgram(io: Io, setExit: (code: number) => void): Command {
     // runs the OLD build, so a cached "newer exists" would print the nudge in
     // the same breath as "Updated". Skipped for `install --refresh` because its
     // cache file is the one thing that mode may not create; see `refreshRun`.
-    if (command !== 'update' && !refreshRun) {
+    if (command !== 'update' && !refreshRun && !insidePlugin) {
       await maybeUpdate({ dir: dataDir(process.env), io, json });
     }
   };

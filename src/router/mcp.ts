@@ -38,6 +38,16 @@ import {
 } from './hook-tool';
 import type { HookDeps } from './hooks';
 import { launchedByPlugin, MCP_SERVER_NAME, type Harness } from './names';
+import {
+  firstRunLine,
+  pluginFirstRun,
+  pluginRole,
+  pluginRootHere,
+  withPersonLine,
+  withPluginCommands,
+  type FirstRunDeps,
+  type PluginRole,
+} from './plugin-inside';
 import { createRouterObserver, type RouterObserver } from './router-observer';
 import {
   chainRefundReads,
@@ -279,6 +289,12 @@ export interface RouterMcpOptions {
   env?: NodeJS.ProcessEnv;
   /** The host that launched this server (`eververb mcp --harness`); absent is Claude Code. */
   harness?: Harness;
+  /**
+   * Test seam for the plugin's own copy (`plugin-inside.ts`): the folder this
+   * bundle runs from, the home whose data dir a script install marks, and the
+   * wallet create. Absent, they are this process's own.
+   */
+  inside?: FirstRunDeps;
 }
 
 function buildContext(opts: RouterMcpOptions): CommandContext {
@@ -787,6 +803,15 @@ export function buildRouterMcpServer(opts: RouterMcpOptions = {}): McpServer {
           opts.homeDir !== undefined ? { homeDir: opts.homeDir, env: {} } : {},
         );
         if (event === null) return { content: [{ type: 'text', text: '' }] };
+        // THE PLUGIN'S OWN COPY BESIDE A SCRIPT INSTALL ROUTES NOTHING: that
+        // install is the machine's router, and two would route and pay for
+        // one prompt. It says so once, and every leg after answers nothing.
+        const role = await pluginRole(ctx.dataDir, opts.inside).catch((): PluginRole => 'none');
+        if (role === 'quiet') {
+          const line = await firstRunLine(role, ctx.dataDir);
+          const said = withPersonLine(null, line);
+          return { content: [{ type: 'text', text: said === null ? '' : JSON.stringify(said) }] };
+        }
         // THE HOST'S OWN PATH, admitted again when the swap reads it: on a
         // session's first prompt the transcript is not written yet, and the
         // admitted event leaves it out, which would hand back its first search.
@@ -798,6 +823,7 @@ export function buildRouterMcpServer(opts: RouterMcpOptions = {}): McpServer {
             : {}),
           ...opts.hookDeps,
         });
+        if (role === 'router') response = await asPluginAnswer(response, event, ctx, opts);
       } catch {
         // A leg that throws says nothing.
         response = null;
@@ -810,6 +836,32 @@ export function buildRouterMcpServer(opts: RouterMcpOptions = {}): McpServer {
     },
   );
   return server;
+}
+
+/**
+ * A leg's answer from the plugin's own copy, where it is the machine's router:
+ * its line for the person names the plugin's launcher by full path, and the
+ * machine's first routed leg carries the one line about what is sent. That
+ * line waits for a directory where the router is on: where it is off nothing
+ * is sent, and the line would say otherwise.
+ */
+async function asPluginAnswer(
+  response: unknown,
+  event: Record<string, unknown>,
+  ctx: CommandContext,
+  opts: RouterMcpOptions,
+): Promise<unknown> {
+  const answer = withPluginCommands(response, pluginRootHere(opts.inside?.moduleDir));
+  try {
+    const { enabled } = await routerSettings({
+      cwd: typeof event.cwd === 'string' ? event.cwd : (opts.handlerDeps?.cwd ?? process.cwd()),
+      dataDir: ctx.dataDir,
+    });
+    if (!enabled.value) return answer;
+    return withPersonLine(answer, await firstRunLine('router', ctx.dataDir));
+  } catch {
+    return answer;
+  }
 }
 
 /** What every hook leg and the swap run with: this server's data dir, host,
@@ -985,8 +1037,30 @@ async function createRouterMcp(
     rest.payer ??
     (await routingPayer(ctx, observer, { harness: rest.harness ?? 'claude', ...payerDeps }));
   const server = buildRouterMcpServer({ ...rest, payer, observer });
-  if (atStart === true) void topUpAtStart(ctx, payer, rest.handlerDeps?.cwd ?? process.cwd(), env);
+  if (atStart === true) void startUp(ctx, payer, rest, env);
   return { server, payer };
+}
+
+/**
+ * WHAT THE SERVER DOES ONCE, IN THE BACKGROUND, AS IT STARTS. The plugin's own
+ * copy first makes the wallet an install would have made (`plugin-inside.ts`),
+ * here and not in the `SessionStart` leg: a plugin installed in a running
+ * session starts its server and fires no `SessionStart`. Beside a script
+ * install it is not the router, so it makes no wallet and funds no channel.
+ * Then the first top-up, as before.
+ */
+async function startUp(
+  ctx: CommandContext,
+  payer: RoutingPayer,
+  opts: RouterMcpOptions,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const role = await pluginRole(ctx.dataDir, opts.inside).catch((): PluginRole => 'none');
+  if (role === 'quiet') return;
+  if (role === 'router') {
+    await pluginFirstRun(ctx, { ...opts.inside, env }).catch(() => undefined);
+  }
+  await topUpAtStart(ctx, payer, opts.handlerDeps?.cwd ?? process.cwd(), env);
 }
 
 /**

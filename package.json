@@ -53,7 +53,7 @@
   ],
   "packageManager": "pnpm@12.25.1",
   "scripts": {
-    "build": "rm -rf dist .bundle-meta && tsup",
+    "build": "rm -rf dist dist-plugin .bundle-meta && tsup && node scripts/build-plugin.mjs --check",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",

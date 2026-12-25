@@ -77,11 +77,26 @@ if (process.argv.length === 4 && process.argv[2] === 'hook' && process.argv[3] =
   const { dataDir } = await import('./lib/paths');
   const dir = dataDir(process.env);
   try {
-    const [{ aliveMain }, { default: pkg }] = await Promise.all([
-      import('./router/alive'),
-      import('../package.json'),
-    ]);
-    await aliveMain({ dataDir: dir, version: pkg.version });
+    // THE PLUGIN'S OWN COPY (lib/plugin-copy, one file read): beside a script
+    // install it is not the router, and that install's own leg speaks; alone,
+    // the line it prints names the plugin's launcher by its full path.
+    const { pluginCopyRoot } = await import('./lib/plugin-copy');
+    const { fileURLToPath } = await import('node:url');
+    const root = pluginCopyRoot(fileURLToPath(new URL('.', import.meta.url)));
+    const inside = root === null ? null : await import('./router/plugin-inside');
+    if (inside === null || (await inside.pluginRole(dir)) === 'router') {
+      const [{ aliveMain }, { default: pkg }] = await Promise.all([
+        import('./router/alive'),
+        import('../package.json'),
+      ]);
+      await aliveMain({
+        dataDir: dir,
+        version: pkg.version,
+        ...(inside !== null && root !== null
+          ? { person: (text: string) => inside.forPluginPerson(text, root) }
+          : {}),
+      });
+    }
   } finally {
     (await import('./lib/auto-update')).maybeAutoUpdate({ dataDir: dir, env: process.env });
   }

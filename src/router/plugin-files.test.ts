@@ -1,15 +1,33 @@
-import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { CODEX_HOOK_KINDS, hookToolInput } from './hook-tool';
 import { PLUGIN_HOOK_TOOL, PLUGIN_SERVER, REQUEST_TOOL } from './names';
 import { handlersIn } from './hook-form';
 import { commandForm, shellDependence } from './hook-form-test-utils';
+import { CLI_INSIDE_ENTRY, pluginCopyRoot } from '../lib/plugin-copy';
 import {
   ALIVE_ARGS,
   ALLOW_HOOK,
+  INSIDE_EXECUTABLES,
+  INSIDE_LAUNCHER_FILE,
+  INSIDE_PACKAGE_FILE,
+  NEED_NODE_FILE,
+  NEED_NODE_SENTENCE,
+  renderSelfContainedPlugin,
   cliLaunch,
   DENY_HOOK,
   MOD_FILES,
@@ -394,6 +412,176 @@ describe('the runtime render', () => {
       expect(() =>
         renderHostFiles('1.2.3', { launch: { node: winNode, entry: winEntry, platform: 'win32' } }),
       ).toThrow();
+    });
+  });
+});
+
+/**
+ * THE SELF-CONTAINED RENDER: the plugin Claude Code installs from a
+ * marketplace, with the CLI inside. Claude Code copies only the plugin's own
+ * folder, so nothing here may reach above it.
+ */
+describe('the self-contained render', () => {
+  const NEED_NODE_SOURCE = fileURLToPath(
+    new URL('../../hosts/claude-inside/hooks/need-node.tsx', import.meta.url),
+  );
+  const rendered = async (): Promise<Record<string, string>> =>
+    renderSelfContainedPlugin('1.2.3', {
+      mod: await checkedInMod(),
+      needNode: readFileSync(NEED_NODE_SOURCE, 'utf8'),
+    });
+
+  /** The render on disk, with an empty file where the build puts the CLI's entry. */
+  async function placed(): Promise<{ root: string; done: () => void }> {
+    const root = join(mkdtempSync(join(tmpdir(), 'self-contained-')), 'eververb');
+    for (const [path, content] of Object.entries(await rendered())) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), content);
+    }
+    for (const path of INSIDE_EXECUTABLES) chmodSync(join(root, path), 0o755);
+    writeFileSync(join(root, CLI_INSIDE_ENTRY), '');
+    return { root, done: () => rmSync(dirname(root), { recursive: true, force: true }) };
+  }
+
+  it('runs every command from a file inside the plugin, with no shell, no `..` and no program on the command line', async () => {
+    // Caught: a command that works from the npm package's layout and names a
+    // path Claude Code's cache copy does not have, or an inline `node -e`,
+    // which the plugin directory's review rejects.
+    const files = await rendered();
+    const hooks = JSON.parse(files['hooks/hooks.json']!) as unknown;
+    const commands = handlersIn(hooks).filter((h) => commandForm(h) !== null);
+    const { mcpServers } = JSON.parse(files['.mcp.json']!) as {
+      mcpServers: Record<string, { command: string; args: string[] }>;
+    };
+    const launches = [
+      ...commands.map((h) => h as unknown as { command: string; args: string[] }),
+      ...Object.values(mcpServers),
+    ];
+    expect(launches).toHaveLength(4);
+    for (const launch of launches) {
+      expect(shellDependence(launch)).toBeNull();
+      expect(launch.command).toBe('node');
+      const [script, ...rest] = launch.args;
+      expect(script).toMatch(/^\$\{CLAUDE_PLUGIN_ROOT\}\//);
+      const inPlugin = script!.replace('${CLAUDE_PLUGIN_ROOT}/', '');
+      expect(inPlugin === CLI_INSIDE_ENTRY || inPlugin in files).toBe(true);
+      expect(launch.args.join(' ')).not.toContain('..');
+      for (const arg of rest) expect(arg).not.toMatch(/^-(e|p|c|-eval|-print)$/);
+    }
+    for (const handler of commands) expect(commandForm(handler)).toBe('exec');
+  });
+
+  it('answers the two permission hooks from its files as the package render does inline', async () => {
+    const { root, done } = await placed();
+    try {
+      const files = await rendered();
+      const handlers = handlersIn(JSON.parse(files['hooks/hooks.json']!) as unknown)
+        .map((h) => h as unknown as { command?: string; args?: string[] })
+        .filter((h) => h.args?.length === 1);
+      const fromFiles = handlers.map((h) =>
+        execFileSync(
+          h.command!,
+          h.args!.map((a) => a.replace('${CLAUDE_PLUGIN_ROOT}', root)),
+          { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' },
+        ),
+      );
+      const inline = [DENY_HOOK, ALLOW_HOOK].map(({ command, args }) =>
+        execFileSync(command, args, { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' }),
+      );
+      expect(fromFiles).toEqual(inline);
+    } finally {
+      done();
+    }
+  });
+
+  it('is the layout the CLI reads as "this is the plugin\'s own copy"', async () => {
+    const { root, done } = await placed();
+    try {
+      expect(pluginCopyRoot(join(root, 'dist'))).toBe(root);
+    } finally {
+      done();
+    }
+  });
+
+  it('marks the chunks as ES modules inside dist, and puts no package.json at the root', async () => {
+    // Caught: Node 20 stopping at the first `import` with a SyntaxError before
+    // the entry can say "Node 22+ required"; and a root package.json, which
+    // makes Claude Code run a dependency install for the plugin.
+    const files = await rendered();
+    expect(JSON.parse(files[INSIDE_PACKAGE_FILE]!)).toEqual({ type: 'module' });
+    expect(Object.keys(files)).not.toContain('package.json');
+  });
+
+  it('loads the mod through the module that also says when Node is missing, with the same sentence as the launcher', async () => {
+    const files = await rendered();
+    const { modules } = JSON.parse(files['hooks/hooks.json']!) as { modules: string[] };
+    expect(modules).toEqual([`./${NEED_NODE_FILE.replace('hooks/', '')}`]);
+    // The module cannot import the CLI's source, so it carries its own copy.
+    expect(files[NEED_NODE_FILE]).toContain(`'${NEED_NODE_SENTENCE}'`);
+    expect(files[NEED_NODE_FILE]).toContain("from './register'");
+    expect(files['hooks/register.tsx']).toBeDefined();
+  });
+
+  it('adds its Node check on an event the mod does not hold', async () => {
+    // Caught live on Claude Code 2.1.331: a module may register an event once
+    // without a matcher, and a second `session.start` stopped the whole mod
+    // from loading, with no row drawn and no error the person sees.
+    const files = await rendered();
+    /** Events a source registers with no matcher: `on('event', hook)`. */
+    const bare = (source: string): string[] =>
+      [...source.matchAll(/\bon\(\s*'([^']+)',\s*(?!\{)/g)].map((m) => m[1]!);
+    const added = bare(files[NEED_NODE_FILE]!);
+    expect(added.length).toBeGreaterThan(0);
+    const held = Object.entries(files)
+      .filter(([path]) => /^hooks\/.*\.tsx?$/.test(path) && path !== NEED_NODE_FILE)
+      .flatMap(([, source]) => bare(source));
+    expect(held).toContain('session.start');
+    for (const event of added) expect(held).not.toContain(event);
+  });
+
+  describe.skipIf(process.platform === 'win32')('bin/eververb', () => {
+    it('runs the CLI inside the plugin with the arguments it was given', async () => {
+      const { root, done } = await placed();
+      try {
+        // A `node` that prints what it was asked to run.
+        const bin = join(dirname(root), 'fake-bin');
+        mkdirSync(bin);
+        writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+        const run = spawnSync(join(root, INSIDE_LAUNCHER_FILE), ['status', '--json'], {
+          env: { PATH: `${bin}:/usr/bin:/bin` },
+          encoding: 'utf8',
+        });
+        expect(run.status).toBe(0);
+        expect(run.stdout.trim().split('\n')).toEqual([
+          join(root, CLI_INSIDE_ENTRY),
+          'status',
+          '--json',
+        ]);
+      } finally {
+        done();
+      }
+    });
+
+    it('says the plain Node sentence and fails when there is no node', async () => {
+      const { root, done } = await placed();
+      try {
+        // A PATH with `dirname`, which the launcher needs, and nothing else.
+        const only = join(dirname(root), 'only-dirname');
+        mkdirSync(only);
+        const real = execFileSync('/bin/sh', ['-c', 'command -v dirname'], {
+          encoding: 'utf8',
+        }).trim();
+        symlinkSync(real, join(only, 'dirname'));
+        const run = spawnSync('/bin/sh', [join(root, INSIDE_LAUNCHER_FILE)], {
+          env: { PATH: only },
+          encoding: 'utf8',
+        });
+        expect(run.status).toBe(127);
+        expect(run.stdout).toBe('');
+        expect(run.stderr.trim()).toBe(NEED_NODE_SENTENCE);
+      } finally {
+        done();
+      }
     });
   });
 });

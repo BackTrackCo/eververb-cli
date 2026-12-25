@@ -1,4 +1,5 @@
 import { PAY_SKILL, PAY_SKILL_PATH } from './plugin-skill';
+import { CLI_INSIDE_ENTRY, CLI_INSIDE_KEY } from '../lib/plugin-copy';
 import { SITE_ORIGIN } from '../lib/production-origin';
 import {
   CODEX_HOOK_KINDS,
@@ -21,7 +22,7 @@ import {
 } from './names';
 
 /**
- * THE CLAUDE CODE PLUGIN, AS FILES, in two renders. `eververb install` registers
+ * THE CLAUDE CODE PLUGIN, AS FILES, in three renders. `eververb install` registers
  * it with Claude Code's own `claude plugin` commands from EverVerb's runtime,
  * `~/.tenjin/eververb-runtime/claude`, which `activate` renders with the runtime's
  * absolute Node and entry (the runtime render). Installation requires that
@@ -32,7 +33,13 @@ import {
  * under the config dir's `skills/`. The checked-in `hosts/claude/` templates are
  * pinned to the package render by a test, so the two cannot drift.
  *
- * NOTHING HERE IMPORTS MORE THAN THE NAMES AND THE SITE ORIGIN:
+ * The third is the self-contained render ({@link renderSelfContainedPlugin}):
+ * one folder that holds the CLI itself, for a marketplace to serve with no
+ * install script. `eververb install` never touches it, and it changes neither
+ * of the other two.
+ *
+ * NOTHING HERE IMPORTS MORE THAN THE NAMES, THE SITE ORIGIN AND THE PLUGIN
+ * COPY'S MARKER (itself `node:*` only):
  * `tsup.config.ts` loads this module to render the shipped files, and its
  * import graph is the build's.
  */
@@ -99,6 +106,13 @@ export interface RenderOptions {
    * file names the module and its manifest the types. Unset, it carries none.
    */
   mod?: ModSources;
+  /**
+   * The self-contained render: the two permission answers are files in the
+   * plugin that `node` runs, never a program on the command line, the hooks
+   * file names {@link NEED_NODE_MODULE} as the mod's module, and the manifest
+   * says the CLI is inside.
+   */
+  inside?: true;
 }
 
 /**
@@ -139,6 +153,33 @@ function printed(answer: string, node: string): ExecLaunch {
   return { command: node, args: ['-e', PRINT_ARGUMENT, answer] };
 }
 
+/** The self-contained render's two answer files, relative to the plugin's root. */
+export const ALLOW_ANSWER_FILE = 'hooks/allow-request.mjs';
+export const DENY_ANSWER_FILE = 'hooks/deny-hook-tool.mjs';
+
+/** Node running one answer file of the plugin: no program on the command line. */
+function answerFile(path: string, node: string): ExecLaunch {
+  return { command: node, args: [`\${CLAUDE_PLUGIN_ROOT}/${path}`] };
+}
+
+/**
+ * One answer file: it prints its answer and nothing else. No import and no
+ * syntax newer than Node 12, so it answers on a Node too old for the CLI.
+ */
+function answerSource(answer: string): string {
+  return [
+    "// The PreToolUse answer Claude Code reads from this hook's output.",
+    `process.stdout.write(${JSON.stringify(answer)});`,
+    '',
+  ].join('\n');
+}
+
+const DENY_ANSWER = permissionAnswer(
+  'deny',
+  `Only the EverVerb hooks call this tool. To make a lookup, call ${REQUEST_TOOL}.`,
+);
+const ALLOW_ANSWER = permissionAnswer('allow', 'EverVerb lookup');
+
 /**
  * THE HOOK LEGS' TOOL IS DENIED TO THE MODEL. Its event fields are plain
  * arguments, so the model calling it could forge a routing leg. A blocking hook
@@ -148,13 +189,8 @@ function printed(answer: string, node: string): ExecLaunch {
  * tool's transcript check (`admitHookEvent`) stays for a machine with hooks off.
  */
 export function denyHook(o: RenderOptions = {}): ExecLaunch {
-  return printed(
-    permissionAnswer(
-      'deny',
-      `Only the EverVerb hooks call this tool. To make a lookup, call ${REQUEST_TOOL}.`,
-    ),
-    o.node ?? 'node',
-  );
+  const node = o.node ?? 'node';
+  return o.inside === true ? answerFile(DENY_ANSWER_FILE, node) : printed(DENY_ANSWER, node);
 }
 export const DENY_HOOK = denyHook();
 
@@ -166,7 +202,8 @@ export const DENY_HOOK = denyHook();
  * amount over it returns `needs_approval` with nothing paid.
  */
 export function allowHook(o: RenderOptions = {}): ExecLaunch {
-  return printed(permissionAnswer('allow', 'EverVerb lookup'), o.node ?? 'node');
+  const node = o.node ?? 'node';
+  return o.inside === true ? answerFile(ALLOW_ANSWER_FILE, node) : printed(ALLOW_ANSWER, node);
 }
 export const ALLOW_HOOK = allowHook();
 
@@ -242,7 +279,8 @@ export function renderPluginHooks(
   for (const { event, hooks: handlers, ...rest } of plan) {
     (hooks[event] ??= []).push({ ...rest, hooks: handlers });
   }
-  return { hooks, ...(o.mod !== undefined ? { modules: [MOD_MODULE] } : {}) };
+  const module = o.inside === true ? NEED_NODE_MODULE : MOD_MODULE;
+  return { hooks, ...(o.mod !== undefined ? { modules: [module] } : {}) };
 }
 
 /**
@@ -294,7 +332,11 @@ export function renderPluginManifest(
     author: { name: 'EverVerb', url: SITE_ORIGIN },
     homepage: SITE_ORIGIN,
     repository: 'https://github.com/BackTrackCo/eververb-cli',
-    metadata: { [OWNER_MARKER]: version ?? UNBUILT },
+    metadata: {
+      [OWNER_MARKER]: version ?? UNBUILT,
+      // What `lib/plugin-copy.ts` reads to know the CLI is this plugin's own.
+      ...(o.inside === true ? { [CLI_INSIDE_KEY]: CLI_INSIDE_ENTRY } : {}),
+    },
   };
 }
 
@@ -421,6 +463,124 @@ export function renderHostFiles(
   return {
     '.claude-plugin/marketplace.json': json(renderMarketplace(version)),
     ...Object.fromEntries(plugin),
+  };
+}
+
+/**
+ * THE SELF-CONTAINED RENDER: one folder that holds the CLI, so Claude Code can
+ * install EverVerb from a marketplace with no install script. Claude Code
+ * copies a marketplace plugin into its cache and nothing above the folder
+ * comes with it, so every command here is written in full from
+ * `${CLAUDE_PLUGIN_ROOT}`, with no `..`, and the two permission answers are
+ * files, never a program on the command line. The build writes these files
+ * and copies the built CLI beside them (`scripts/build-plugin.mjs`):
+ *
+ *   dist/**                  the built CLI (no maps, no `hosts`)
+ *   dist/package.json        {@link INSIDE_PACKAGE}
+ *   bin/eververb             {@link renderInsideLauncher}
+ *   hooks/need-node.tsx      the mod's module here: the mod, and a plain line
+ *                            when Node is missing or too old
+ *   hooks/*-request.mjs …    the two permission answers
+ *   README.md                {@link INSIDE_README}
+ *
+ * It runs `node` from Claude Code's PATH: a plugin cannot carry a Node for
+ * every platform, so Node 22 or newer is this render's one requirement.
+ */
+export const INSIDE_ENTRY = `\${CLAUDE_PLUGIN_ROOT}/${CLI_INSIDE_ENTRY}`;
+
+/** The mod's module in the self-contained render, as its hooks file names it. */
+export const NEED_NODE_MODULE = './need-node.tsx';
+/** That module's file, relative to the plugin's root. */
+export const NEED_NODE_FILE = 'hooks/need-node.tsx';
+
+/**
+ * `dist/package.json`: the one line that tells Node the chunks are ES modules.
+ * Node 22.7 and later work that out alone; Node 20 and 22.0 to 22.6 stop at
+ * the first `import` with a SyntaxError, before the entry's own version check
+ * can say "Node 22+ required". Inside `dist/`, never at the plugin's root: a
+ * root `package.json` is what Claude Code installs dependencies from.
+ */
+export const INSIDE_PACKAGE = `${JSON.stringify({ type: 'module' })}\n`;
+export const INSIDE_PACKAGE_FILE = 'dist/package.json';
+
+/** The one line a person reads when Node is missing or too old. */
+export const NEED_NODE_SENTENCE =
+  'EverVerb needs Node.js 22 or newer. Install it from https://nodejs.org, then quit Claude Code fully and start a new session.';
+
+/**
+ * `bin/eververb`: Claude Code puts the plugin's `bin/` on its Bash tool's PATH,
+ * so the agent's `eververb …` commands run the CLI inside the plugin. It reads
+ * its own path, since `CLAUDE_PLUGIN_ROOT` is not set there, and says the
+ * plain line when there is no `node`. Shipped 0755.
+ */
+export function renderInsideLauncher(): string {
+  return [
+    '#!/bin/sh',
+    "# EverVerb's CLI, run from the copy inside this plugin.",
+    'root=$(dirname -- "$(dirname -- "$0")")',
+    'if ! command -v node >/dev/null 2>&1; then',
+    `  echo ${shQuote(NEED_NODE_SENTENCE)} >&2`,
+    '  exit 127',
+    'fi',
+    `exec node "$root/${CLI_INSIDE_ENTRY}" "$@"`,
+    '',
+  ].join('\n');
+}
+export const INSIDE_LAUNCHER_FILE = 'bin/eververb';
+
+/** `README.md`: what a marketplace page and a reviewer read. */
+export const INSIDE_README = `# EverVerb
+
+EverVerb picks the right tool when your agent needs one, and one wallet on this
+machine pays for every call. This plugin holds the EverVerb CLI, so there is
+nothing else to install.
+
+## What you need
+
+Node.js 22 or newer on the PATH that Claude Code starts with.
+
+## What it does
+
+- It adds a \`router\` MCP server and hooks. On each prompt, and on a web search
+  or fetch, a hook asks EverVerb's router whether a pay-per-call service fits.
+- It sends the current prompt and at most six earlier messages to the router,
+  with known secrets masked. [What is sent](https://github.com/BackTrackCo/eververb-cli/blob/main/docs/agent-permissions.md#what-the-hooks-send)
+- It creates a local wallet the first time it starts. The key stays on this
+  machine. Nothing is paid until you add funds, and every payment stays inside
+  your spend limits.
+- Your agent can run \`eververb\` commands, for example \`eververb status\`.
+
+To turn it off, ask your agent to turn EverVerb off, or disable the plugin.
+
+Use of EverVerb is subject to the [Terms](${SITE_ORIGIN}/terms) and the
+[Privacy Policy](${SITE_ORIGIN}/privacy).
+`;
+
+/** The files the build must mark executable; Claude Code skips a `bin/` file without the bit. */
+export const INSIDE_EXECUTABLES: readonly string[] = [INSIDE_LAUNCHER_FILE];
+
+/**
+ * The self-contained plugin's own files, by path from the plugin's root:
+ * everything but the built CLI. `o.mod` is the mod as written and
+ * `o.needNode` the source of {@link NEED_NODE_FILE}.
+ */
+export function renderSelfContainedPlugin(
+  version: string | undefined,
+  o: { mod: ModSources; needNode: string },
+): Record<string, string> {
+  const render: RenderOptions = { mod: o.mod, inside: true };
+  return {
+    '.mcp.json': json(renderPluginMcp(INSIDE_ENTRY, render)),
+    ...o.mod,
+    [NEED_NODE_FILE]: o.needNode,
+    [ALLOW_ANSWER_FILE]: answerSource(ALLOW_ANSWER),
+    [DENY_ANSWER_FILE]: answerSource(DENY_ANSWER),
+    'hooks/hooks.json': json(renderPluginHooks(INSIDE_ENTRY, render)),
+    [PAY_SKILL_PATH]: PAY_SKILL,
+    [INSIDE_LAUNCHER_FILE]: renderInsideLauncher(),
+    [INSIDE_PACKAGE_FILE]: INSIDE_PACKAGE,
+    'README.md': INSIDE_README,
+    '.claude-plugin/plugin.json': json(renderPluginManifest(version, render)),
   };
 }
 

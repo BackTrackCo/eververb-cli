@@ -201,6 +201,19 @@ if command -v claude >/dev/null 2>&1; then
     exit 1
   }
   echo "pack-smoke: packed mod validates and passes its tests (ok)"
+  # The self-contained plugin the build writes beside the package: the same
+  # validator, which loads its mod's module as the engine will. It is not in
+  # the tarball, so it is read from the build's own folder.
+  INSIDE="$PKG_DIR/dist-plugin/eververb"
+  if [ ! -d "$INSIDE" ]; then
+    echo "pack-smoke: FAIL: the build wrote no self-contained plugin at $INSIDE" >&2
+    exit 1
+  fi
+  CLAUDE_CONFIG_DIR="$DATA_DIR/claude" claude plugin validate "$INSIDE" >/dev/null || {
+    echo "pack-smoke: FAIL: claude plugin validate rejected the self-contained plugin" >&2
+    exit 1
+  }
+  echo "pack-smoke: self-contained plugin validates (ok)"
 fi
 echo "pack-smoke: packed Claude Code plugin eververb@$EXPECTED_VERSION (ok)"
 # Every plugin command, spawned with no shell from the installed package, so the
