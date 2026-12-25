@@ -982,6 +982,29 @@ describe('when the account refuses', () => {
     expect(JSON.stringify(result.envelope)).not.toContain('nothing charged');
   });
 
+  it.each([
+    ['needs_approval', undefined],
+    ['native', undefined],
+    ['failed', { service: { state: 'not_paid' } }],
+  ])('does not say it ran its own tool when the switch ended %s', async (status, receipt) => {
+    await settings([{ ...APIFY_ACCOUNT, onRefusal: 'tenjin' }]);
+    await signedIn(APIFY_ACCOUNT, { state: 'expired' });
+    await offered(LEAD);
+    vi.mocked(runOperation).mockResolvedValueOnce({
+      isError: status === 'failed',
+      summary: 'Stopped.',
+      envelope: { status, cost: ['nothing'], ...(receipt !== undefined ? { receipt } : {}) },
+    } as never);
+    const router = { ...read<Record<string, unknown>>('wire-operation-offer.json') };
+    const { fetchImpl } = network(undefined, { ...router, settingsHash: await hashNow() });
+    const result = await runRequestTool(
+      { id: LEAD.id, input: INPUT },
+      deps(fetchImpl, account({})),
+    );
+    expect(result.summary).not.toContain('EverVerb ran its own tool');
+    expect(result.summary).toContain('EverVerb tried its own tool for this job instead');
+  });
+
   it('with the opt-in and other inputs, hands the agent the offer’s spec to run now', async () => {
     await apifyConnected({ onRefusal: 'tenjin' });
     const session = apifyScript({ 'call-actor': [new AccountLimited(429)] });

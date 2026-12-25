@@ -244,7 +244,7 @@ const UNPAID: Record<string, { reason: string; fix: string }> = {
     fix: 'Your balance is fine; this is the per-call limit. Choose an amount that covers the routing fee with `eververb config set maxAutoSpend <usd>`.',
   },
   budget_reached: {
-    reason: "today's spend limit is used up",
+    reason: "today's remaining spend limit does not cover this call",
     fix: 'Your balance is fine, and adding funds would not help. The limit frees up as the 24 hours pass, or raise it with `eververb config set sessionBudget <usd>`.',
   },
   not_allowlisted: {

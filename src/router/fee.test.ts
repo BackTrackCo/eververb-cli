@@ -162,7 +162,7 @@ describe('unpaidSentence', () => {
     limit_below_deposit:
       'EverVerb could not pay the routing fee (the per-call limit does not cover the routing fee). Free routing still works. Your balance is fine; this is the per-call limit. Ask your agent to raise it.',
     budget_reached:
-      "EverVerb could not pay the routing fee (today's spend limit is used up). Free routing still works. Your balance is fine, and adding funds would not help. The limit frees up as the 24 hours pass, or ask your agent to raise it.",
+      "EverVerb could not pay the routing fee (today's remaining spend limit does not cover this call). Free routing still works. Your balance is fine, and adding funds would not help. The limit frees up as the 24 hours pass, or ask your agent to raise it.",
     not_allowlisted:
       'EverVerb could not pay the routing fee (allowlistCreators does not include the router). Free routing still works. Run `eververb doctor`.',
     fee_above_ceiling:

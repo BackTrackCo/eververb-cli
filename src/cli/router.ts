@@ -59,7 +59,7 @@ export function registerRouter(reg: Registration): void {
     .addOption(new Option('--plugin', 'started by the EverVerb Claude Code plugin').hideHelp())
     .addOption(harnessOption().hideHelp())
     .description(
-      "Run the local stdio MCP server that carries the `request` tool: one routing decision per lookup, paid with a small routing fee, then the provider call, built here from the offer's spec and your assistant's input where it has one, under your local spend policy. It speaks on stdin and stdout and runs until the client disconnects, so it prints no envelope of its own.",
+      "Run the local stdio MCP server that carries the `request` tool: one routing decision per lookup, a routing fee on each paid run, then the provider call, built here from the offer's spec and your assistant's input where it has one, under your local spend policy. It speaks on stdin and stdout and runs until the client disconnects, so it prints no envelope of its own.",
     )
     .action(async function (this: Command) {
       // A server running from EverVerb's runtime marks its version in use before
@@ -89,7 +89,7 @@ export function registerRouter(reg: Registration): void {
 
   leaf(INTEGRATION, 'request', 'run a routed operation from a script, or read one')
     .description(
-      "Run one routed operation, or read it. `--operation <id>` alone reads the input fields of the service a run uses, and the price, free. With `--input '<json>'` it runs the operation: the EverVerb routing fee is paid when the run is routed, then the provider, both under your spend limits and checked as one quote before either is paid. It prints the same result the request tool gives your agent (`status`, `operation`, `run`, the service's own result, `receipt`, `fullResultPath`) and exits 0 when fulfilled, 2 for an input the operation's service does not take, 3 when it was refused (over your limits, or not routed), 4 after a failure past a payment, 1 for any other failure. It never asks for approval: a run over your limits pays nothing and says what it would cost. The input stays on this machine.",
+      "Run one routed operation, or read it. `--operation <id>` alone reads the input fields of the service a run uses, and the price, free. With `--input '<json>'` it runs the operation: the EverVerb routing fee is paid when the run is routed, then the provider, both under your spend limits and checked as one quote before either is paid. It prints the same result the request tool gives your agent (`status`, `operation`, `run`, the service's own result, `receipt`, `fullResultPath`) and exits 0 when fulfilled, 2 for an input the operation's service does not take, 3 when it was refused (over your limits, or not routed), 4 after a failure past a payment, 1 for any other failure. An exit 2 or 3 can follow a paid routing fee: `receipt` shows it. It never asks for approval: a run over your limits pays nothing and says what it would cost. The input goes to the service, not to the router, except the host of a URL in it.",
     )
     .requiredOption('--operation <id>', 'the operation to read or run')
     .option('--input <json>', 'the input fields, one JSON object; leave out to read the operation')
