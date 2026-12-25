@@ -36,8 +36,6 @@ export interface SpendGateInput {
    * sequences could never repaint the amount being approved.
    */
   payeeLabel: string;
-  /** "Add the creator" (buy) vs "Add this host" (pay) in the allowlist fix. */
-  allowlistSubject: string;
   /** "Purchase not confirmed." (buy) vs "Payment not confirmed." (pay). */
   notConfirmedMessage: string;
 }
@@ -56,7 +54,7 @@ export async function gateSpend(input: SpendGateInput): Promise<string | undefin
   });
   if (authorization.decision === 'deny') {
     throw new CliError('POLICY_REFUSED', authorization.message, {
-      fix: policyFix(authorization.reason, input.allowlistSubject),
+      fix: policyFix(authorization.reason),
       details: { reason: authorization.reason, amountAtomic: amountAtomic.toString() },
     });
   }
@@ -81,12 +79,10 @@ export async function gateSpend(input: SpendGateInput): Promise<string | undefin
 }
 
 /** What follows a refusal, by its policy reason. */
-export function policyFix(reason: string, allowlistSubject: string): string {
+export function policyFix(reason: string): string {
   switch (reason) {
     case 'price_cap_exceeded':
       return 'Raise --max-price if this price is acceptable.';
-    case 'not_allowlisted':
-      return `Add ${allowlistSubject} to allowlistCreators, or clear the allowlist.`;
     case 'session_budget_exceeded':
       return "Today's automatic budget is spent; it comes back 24 hours after the first paid call of the day. Nothing more is paid without the user's yes.";
     case 'duplicate_in_flight':

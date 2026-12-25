@@ -124,7 +124,7 @@ export class LocalSendBlocked extends Error {
  *   deposit-only balance read, a $0.01 target below $0.10 liquid and at least a $0.01
  *   liquid reserve) and reserves it through the local spend authorizer,
  *   so it counts against the per-call
- *   limit, the rolling daily budget and the creator allowlist like any other;
+ *   limit and the rolling daily budget like any other;
  *   it counts from the moment it is sent, and only an answered 4xx or 5xx
  *   gives it back. The deposit is the spend: each fee
  *   paid from it gets only the per-payment checks (the per-call limit, the
@@ -325,7 +325,6 @@ const ROUTING_BLOCKED: ReadonlySet<string> = new Set([
   'wallet_low',
   'limit_below_deposit',
   'budget_reached',
-  'not_allowlisted',
   FEE_ABOVE_CEILING,
 ]);
 
@@ -1318,7 +1317,7 @@ export class RoutingPayer {
    * bounds ({@link routingDepositAtomic}). The balance read happens only for a
    * deposit; vouchers use channel credit. A wallet too low is `wallet_low`,
    * with its balance; a spend the authorizer denies (the per-call limit, the
-   * daily budget, the creator allowlist) refuses it too, and nothing is paid.
+   * daily budget) refuses it too, and nothing is paid.
    */
   private async deposit(ctx: BatchSettlementDepositStrategyContext): Promise<bigint> {
     const call = this.call;

@@ -310,10 +310,10 @@ export async function neonJobRoom(
 }
 
 /**
- * WHAT A DEPOSIT MEETS: the per-call limit, the rolling day's budget and the allowlist, as any
+ * WHAT A DEPOSIT MEETS: the per-call limit and the rolling day's budget, as any
  * payment does. It resolves to nothing where the whole amount is admitted, and to the most the
  * limits admit where it is not, so the deposit can shrink to fit instead of refusing a call that
- * does. A payee the person has not allowed is refused outright.
+ * does.
  */
 export function depositAdmitter(options: {
   dataDir: string;
@@ -331,10 +331,6 @@ export function depositAdmitter(options: {
       ...(options.now ? { now: options.now } : {}),
     });
     if ('admitted' in admission) return undefined;
-    if ('refused' in admission)
-      throw new CliError('POLICY_REFUSED', admission.refused.message, {
-        details: { reason: 'neon_limits' },
-      });
     const { maxAutoSpendAtomic, budgetLeftAtomic } = admission.over;
     const most =
       budgetLeftAtomic !== null && budgetLeftAtomic < maxAutoSpendAtomic
@@ -904,21 +900,6 @@ export class NeonTransport {
         `call ${n}: the call sent to fund the channel did not show its deposit landed, so this turn asks for at most ${NEON_WINDOW_MAX_TOKENS.toLocaleString('en-US')} tokens and carries its own deposit.`,
       ).catch(() => undefined);
     const started = this.now();
-    // BEFORE ANY REQUEST: the call as the price rule sizes it, met against the allowlist. The
-    // seller's exact ceiling is known only from the 402 of this very request (a payment is
-    // accepted only for the price of the body that carries it), so the request is sent to be
-    // quoted, and nothing is signed until the limits have passed that ceiling. What is known
-    // here is refused here, with nothing sent.
-    const pre = await admitPlan(
-      [
-        {
-          amountAtomic: neonPeakQuoteAtomic(priced, Buffer.byteLength(body), maxTokens),
-          creator: neonHost(terms),
-        },
-      ],
-      { dataDir, policy: settings.policy, ...(this.options.now ? { now: this.options.now } : {}) },
-    );
-    if ('refused' in pre) throw nothingSigned(pre.refused.message, { cause: 'budget' });
     // The channel is on record before any money moves, with the terms this job was paid under.
     // A channel an earlier call left a voucher unsettled on (this build retires it at the failure;
     // a record an older build left is found here) is never deposited into again.

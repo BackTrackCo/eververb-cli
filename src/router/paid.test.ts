@@ -655,7 +655,6 @@ describe('resolving a settlement left unknown', () => {
       policy: {
         maxAutoSpendAtomic: 1_000_000n,
         sessionBudgetAtomic: 5_000_000n,
-        allowlistCreators: [],
       },
       now: () => NOW - 120_000,
     });
@@ -694,7 +693,6 @@ describe('resolving a settlement left unknown', () => {
       policy: {
         maxAutoSpendAtomic: 1_000_000n,
         sessionBudgetAtomic: 5_000_000n,
-        allowlistCreators: [],
       },
       now: () => NOW - 120_000,
     });

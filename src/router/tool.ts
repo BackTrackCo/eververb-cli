@@ -1579,7 +1579,7 @@ const PLAN_STOP = 'planStop';
 /**
  * A PLAN OF ONE, admitted at the price `runPay` is about to sign, before the
  * wallet is opened: the same planner several payments meet, so one call is
- * one rule. Over the limits or outside the allowlist it is
+ * one rule. Over the limits it is
  * stopped, and the stop rides the throw back to {@link payAndDeliver}.
  */
 function admitAlone(

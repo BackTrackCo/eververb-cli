@@ -667,8 +667,7 @@ async function executePay(
     settings.policy,
     deps.authorizer !== undefined ? { authorizer: deps.authorizer } : {},
   );
-  // The host is the creator identity here (`allowlistCreators` users pin
-  // hosts); the gate itself is shared with `buy` so the two verbs cannot drift.
+  // The gate itself is shared with `buy` so the two verbs cannot drift.
   const verifiedVia = registry ?? termsLabel;
   const via = verifiedVia !== undefined ? ` (${sanitizeForTerminal(verifiedVia)})` : '';
   const mode = router && !approved ? 'automatic' : 'manual';
@@ -684,7 +683,6 @@ async function executePay(
     yes: args.yes === true || approved,
     ...(deps.confirm !== undefined ? { confirm: deps.confirm } : {}),
     payeeLabel: `${sanitizeForTerminal(url)}${via}; recipient ${sanitizeForTerminal(effectiveRequirement.payTo)}, ${sanitizeForTerminal(effectiveRequirement.network)} / ${sanitizeForTerminal(effectiveRequirement.asset)}`,
-    allowlistSubject: 'this host',
     notConfirmedMessage: 'Payment not confirmed.',
   });
 

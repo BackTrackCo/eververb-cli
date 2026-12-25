@@ -149,7 +149,6 @@ export const ROUTING_DEPOSIT_KEY = 'routing-deposit:';
 
 /** A spend refusal, as the reason the call was not paid. */
 const REFUSED: Partial<Record<PolicyReason, string>> = {
-  not_allowlisted: 'not_allowlisted',
   session_budget_exceeded: 'budget_reached',
   above_auto_spend: 'limit_below_deposit',
 };
@@ -163,8 +162,7 @@ export function refusedWhy(reason: PolicyReason): string {
  * THE DEPOSIT IS THE SPEND. It meets the whole policy once, the day's budget
  * included, when the SDK's `depositStrategy` reserves it. Each fee paid from
  * it then gets only the per-payment checks, at the amount quoted: the per-call
- * limit, the creator allowlist (the router's host) and an explicit zero daily
- * limit. It is never refused for the day's running total, which the deposit
+ * limit and an explicit zero daily limit. It is never refused for the day's running total, which the deposit
  * already consumed. Null when those checks allow the fee.
  */
 export function feeRefusal(
@@ -175,16 +173,8 @@ export function feeRefusal(
   approved = false,
 ): string | null {
   // AN APPROVED FEE passes the automatic limits, as every approved quote's
-  // payment does (`spend-plan.ts`). The allowlist still binds it.
-  if (approved) {
-    const manual = evaluateSpendPolicy(policy, {
-      mode: 'manual',
-      amountAtomic: feeAtomic,
-      creator: host,
-      sessionSpentAtomic: 0n,
-    });
-    return manual.decision === 'deny' ? refusedWhy(manual.reason) : null;
-  }
+  // payment does (`spend-plan.ts`).
+  if (approved) return null;
   const evaluation = evaluateSpendPolicy(
     { ...policy, sessionBudgetAtomic: policy.sessionBudgetAtomic === 0n ? 0n : null },
     { mode: 'automatic', amountAtomic: feeAtomic, creator: host, sessionSpentAtomic: 0n },
@@ -241,10 +231,6 @@ const UNPAID: Record<string, { reason: string; fix: string }> = {
   budget_reached: {
     reason: "today's remaining spend limit does not cover this call",
     fix: 'Your balance is fine, and adding funds would not help. The limit frees up as the 24 hours pass, or raise it with `eververb config set sessionBudget <usd>`.',
-  },
-  not_allowlisted: {
-    reason: 'allowlistCreators does not include the router',
-    fix: 'Run `eververb doctor`.',
   },
   payment_failed: {
     reason: 'the routing payment failed',

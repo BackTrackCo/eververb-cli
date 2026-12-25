@@ -273,7 +273,6 @@ export const ConfigSchema = z.object({
    * the note above).
    */
   sendMaxAmount: z.union([z.literal('none'), atomicString]),
-  allowlistCreators: z.array(z.string()),
   /** The router's base URL: the EverVerb deployment every router call goes to. */
   baseUrl: z.url(),
   rpcUrl: z.url(),
@@ -361,7 +360,6 @@ export const CONFIG_DEFAULTS: Config = {
   // future caller ever DOES read the cap through loadConfig/fileOrDefault, the
   // leak fails closed instead of silently running uncapped.
   sendMaxAmount: '0',
-  allowlistCreators: [],
   baseUrl: PRODUCTION_ORIGIN,
   rpcUrl: DEFAULT_RPC_URL,
   bazaarRegistries: DEFAULT_BAZAAR_REGISTRIES,
@@ -432,7 +430,6 @@ export const SETTING_SCOPES = {
   'router.context': 'machine',
   maxAutoSpend: 'machine',
   sessionBudget: 'machine',
-  allowlistCreators: 'machine',
 } as const satisfies Record<string, SettingScope>;
 
 /**
@@ -509,7 +506,6 @@ export interface EffectiveSettings {
   maxAutoSpend: ResolvedSetting<string>;
   sessionBudget: ResolvedSetting<string>;
   sendMaxAmount: ResolvedSetting<string>;
-  allowlistCreators: ResolvedSetting<string[]>;
   baseUrl: ResolvedSetting<string>;
   rpcUrl: ResolvedSetting<string>;
   bazaarRegistries: ResolvedSetting<string[]>;
@@ -540,7 +536,6 @@ export function resolveSettings(input: ResolveSettingsInput): EffectiveSettings 
     maxAutoSpend: fileOrDefault('maxAutoSpend', config),
     sessionBudget: fileOrDefault('sessionBudget', config),
     sendMaxAmount: resolveSendMaxAmount(config),
-    allowlistCreators: fileOrDefault('allowlistCreators', config),
     baseUrl: resolveBaseUrl(config, flags, env),
     rpcUrl: fileOrDefault('rpcUrl', config),
     bazaarRegistries: fileOrDefault('bazaarRegistries', config),

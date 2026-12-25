@@ -19,7 +19,6 @@ function policy(over: Partial<SpendPolicy> = {}): SpendPolicy {
     maxAutoSpendAtomic: 1_000_000n,
     sessionBudgetAtomic: null, // disabled
 
-    allowlistCreators: [],
     ...over,
   };
 }

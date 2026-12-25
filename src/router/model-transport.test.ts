@@ -408,29 +408,24 @@ it('can consume close to the job ceiling when Messages quotes follow the request
   expect(f.router.paidRequests()).toBe(24);
 });
 
-it.each(['daily', 'creator'] as const)(
-  'retains the %s payment gate when using job consent for inference',
-  async (gate) => {
-    const f = await fixture({ minDeposit: '500000' });
-    f.deps.policy = async () => ({
-      ...TEST_POLICY,
-      maxAutoSpendAtomic: 1000000n,
-      ...(gate === 'daily'
-        ? { sessionBudgetAtomic: 1000n }
-        : { allowlistCreators: ['somebody-else'] }),
-    });
-    const transport = f.make();
-    await expect(
-      transport.messages(f.job, { messages: [] }, new AbortController().signal),
-    ).rejects.toThrow();
-    expect(f.router.paidRequests()).toBe(0);
-    expect(await transport.summary(f.job)).toMatchObject({
-      actualAtomic: '3000',
-      reservedAtomic: '3000',
-      uncertain: [],
-    });
-  },
-);
+it('retains the daily payment gate when using job consent for inference', async () => {
+  const f = await fixture({ minDeposit: '500000' });
+  f.deps.policy = async () => ({
+    ...TEST_POLICY,
+    maxAutoSpendAtomic: 1000000n,
+    sessionBudgetAtomic: 1000n,
+  });
+  const transport = f.make();
+  await expect(
+    transport.messages(f.job, { messages: [] }, new AbortController().signal),
+  ).rejects.toThrow();
+  expect(f.router.paidRequests()).toBe(0);
+  expect(await transport.summary(f.job)).toMatchObject({
+    actualAtomic: '3000',
+    reservedAtomic: '3000',
+    uncertain: [],
+  });
+});
 
 it('uses the real SDK inference lane for multiple turns, reusing credit and replaying locally', async () => {
   const f = await fixture({ quote: '120000' });

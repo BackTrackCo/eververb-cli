@@ -460,7 +460,6 @@ describe('RoutingPayer', () => {
 
   it.each<[string, Partial<SpendPolicy>, string]>([
     ['a daily limit of 0', { sessionBudgetAtomic: 0n }, 'budget_reached'],
-    ['an allowlist without the router', { allowlistCreators: ['someone-else'] }, 'not_allowlisted'],
     ['a per-call limit below the fee', { maxAutoSpendAtomic: 2_000n }, 'limit_below_deposit'],
   ])('pays no voucher from a funded channel under %s', async (_label, change, why) => {
     const router = new FakeRouter();
@@ -1275,12 +1274,6 @@ describe('RoutingPayer', () => {
       500_000n,
       'budget_reached',
     ],
-    [
-      'router outside the allowlist',
-      { allowlistCreators: ['someone-else'] },
-      500_000n,
-      'not_allowlisted',
-    ],
     ['a wallet with less than the voucher available after the reserve', {}, 12_999n, 'wallet_low'],
     ['a shrunken small-wallet deposit', {}, 15_000n, undefined, 5_000n],
     ['the exact voucher deficit above the reserve', {}, 13_000n, undefined, 3_000n],
@@ -1640,13 +1633,6 @@ describe('RoutingPayer', () => {
     expect(skippedWhy(await routeOnce(p, router), router)).toBe('wallet_low');
     expect(router.paidRequests()).toBe(0);
     expect(router.deposits).toBe(0);
-  });
-
-  it('applies the creator allowlist to a deposit', async () => {
-    const router = new FakeRouter();
-    const p = payer(router, { policy_: { allowlistCreators: ['someone.else'] } });
-    expect(skippedWhy(await routeOnce(p, router), router)).toBe('not_allowlisted');
-    expect(router.paidRequests()).toBe(0);
   });
 });
 

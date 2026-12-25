@@ -385,7 +385,6 @@ export function testSigner(
 export const TEST_POLICY: SpendPolicy = {
   maxAutoSpendAtomic: 250_000n,
   sessionBudgetAtomic: 5_000_000n,
-  allowlistCreators: [],
 };
 
 /**

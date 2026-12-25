@@ -44,9 +44,7 @@ const INPUT = { query: 'x402 min_faves:5' };
 const OFFER_ID = '0195f3a1-6c4d-7a2b-9e10-5f6a7b8c9d01';
 
 let dir: string;
-let allowlist: string[] = [];
 beforeEach(async () => {
-  allowlist = [];
   dir = await mkdtemp(join(tmpdir(), 'router-operation-'));
   await mkdir(join(dir, '.git'));
   await writeFile(
@@ -367,21 +365,8 @@ function deps(
   const open = resolveSpendAuthorizer(ctx(), {
     maxAutoSpendAtomic: 250_000n,
     sessionBudgetAtomic: 5_000_000n,
-    allowlistCreators: [],
   } as never);
-  // A person's creator allowlist refuses every host it does not name.
-  const authorizer =
-    allowlist.length === 0
-      ? open
-      : {
-          ...open,
-          authorize: async (req: Parameters<typeof open.authorize>[0]) => ({
-            ...(await open.authorize(req)),
-            decision: 'deny' as const,
-            reason: 'not_allowlisted' as const,
-            message: 'the creator is not on the allowlist',
-          }),
-        };
+  const authorizer = open;
   return {
     ctx: ctx(),
     cwd: dir,
@@ -1405,20 +1390,6 @@ describe('the re-ask after an account refuses', () => {
   });
 });
 
-describe("the person's creator allowlist", () => {
-  it('refuses a service it does not name at signing: the fee is paid, the service is not', async () => {
-    allowlist = ['tenjin.sh'];
-    const stub = new Stub({ lead: SPEC_A() }, [A]);
-    const result = await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
-    expect(result.envelope.status).toBe('needs_approval');
-    expect(result.envelope).toMatchObject({
-      receipt: { routingFee: { paid: true }, service: { state: 'not_paid' } },
-    });
-    expect(stub.totalSignatures()).toBe(0);
-    expect(stub.feePayments).toBe(1);
-  });
-});
-
 describe('every ending of a paid run keeps the result or the means to collect it', () => {
   const JOB = {
     pollUrl: { field: 'statusUrl' },
@@ -1785,7 +1756,7 @@ describe('what a stopped run says once its fee is paid', () => {
   const SPENT = 'The routing fee of this run was paid, and a new call pays it again.';
   const untrue = /nothing was (paid|signed|bought|sent)(?! to a service)|before any payment/i;
 
-  /** The person's allowlist refuses the service's host and not the router's. */
+  /** The spend gate refuses the service's payment and not the router's. */
   function deniesService(stub: Stub): RequestToolDeps {
     const d = deps(stub);
     const open = d.authorizer!;
@@ -1796,8 +1767,8 @@ describe('what a stopped run says once its fee is paid', () => {
           ? {
               ...(await open.authorize(req)),
               decision: 'deny' as const,
-              reason: 'not_allowlisted' as const,
-              message: 'the creator is not on the allowlist',
+              reason: 'session_budget_exceeded' as const,
+              message: 'the day has no room left',
             }
           : open.authorize(req),
     };
@@ -1816,7 +1787,7 @@ describe('what a stopped run says once its fee is paid', () => {
   const varying = () => serviceSpec(SERVICE_A, PAYEE_A, 'service-a', { priceVaries: true });
 
   it.each([
-    ['the allowlist refuses the service', SPEC_A, A, true],
+    ['the spend gate refuses the service', SPEC_A, A, true],
     ['the service rejects the input', SPEC_A, { ...A, rejects: 422 }, false],
     ['a varying price is over the maximum', varying, { ...A, live: '9000' }, false],
     ['a fixed price is over the maximum', SPEC_A, { ...A, live: '9000' }, false],

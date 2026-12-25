@@ -62,18 +62,13 @@ interface RenderedSetting extends RenderedValue {
   path?: string;
 }
 
-/**
- * Keys `config get/set` accept and `--json` carries, but the human listing
- * leaves out. `allowlistCreators` is still enforced on every payment
- * (lib/policy.ts), so it stays settable; it is not one of the settings the
- * listing shows.
- */
-const UNLISTED_KEYS: ReadonlySet<string> = new Set<string>(['allowlistCreators']);
-
 const KEY_WIDTH = Math.max(
-  ...[...CONFIG_KEYS, ...UPDATE_CONFIG_KEYS, ...ROUTER_CONFIG_KEYS, ...EXPERIMENTAL_CONFIG_KEYS]
-    .filter((key) => !UNLISTED_KEYS.has(key))
-    .map((key) => key.length),
+  ...[
+    ...CONFIG_KEYS,
+    ...UPDATE_CONFIG_KEYS,
+    ...ROUTER_CONFIG_KEYS,
+    ...EXPERIMENTAL_CONFIG_KEYS,
+  ].map((key) => key.length),
 );
 
 /**
@@ -87,7 +82,6 @@ const KEY_DESCRIPTIONS: Record<string, string> = {
     'automatic router daily budget shared across chats (5 by default): 0 blocks automatic spend, none removes the ceiling',
   sendMaxAmount:
     'hard cap per eververb wallet send; unset = send refuses until set, 0 disables send, none = uncapped; never bypassed by --yes',
-  allowlistCreators: 'only auto-pay these creators (empty = any)',
   baseUrl: 'EverVerb API base URL the router asks',
   rpcUrl: 'Base RPC endpoint for balance reads',
   bazaarRegistries: 'x402 registries used to verify direct-payment listings',
@@ -172,13 +166,10 @@ export async function runConfigList(
   const settings = await resolveFromContext(ctx);
   const data: Record<string, RenderedSetting> = {};
   const humanLines: string[] = [];
-  const show = (key: string, line: string) => {
-    if (!UNLISTED_KEYS.has(key)) humanLines.push(line);
-  };
   for (const key of CONFIG_KEYS) {
     const entry = renderSetting(key, settings[key].value, settings[key].source);
     data[key] = entry;
-    show(key, describedLine(key, entry));
+    humanLines.push(describedLine(key, entry));
   }
   for (const key of UPDATE_CONFIG_KEYS) {
     const entry: RenderedSetting = {
@@ -186,13 +177,13 @@ export async function runConfigList(
       source: settings.updateMode.source,
     };
     data[key] = entry;
-    show(key, describedLine(key, entry));
+    humanLines.push(describedLine(key, entry));
   }
   const router = await resolveRouterFromContext(ctx);
   for (const key of ROUTER_CONFIG_KEYS) {
     const entry = renderRouterSetting(key, router);
     data[key] = entry;
-    show(key, describedLine(key, entry));
+    humanLines.push(describedLine(key, entry));
   }
   for (const key of EXPERIMENTAL_CONFIG_KEYS) {
     const entry: RenderedSetting = {
@@ -200,7 +191,7 @@ export async function runConfigList(
       source: settings.experimentalBazaar.source,
     };
     data[key] = entry;
-    show(key, describedLine(key, entry));
+    humanLines.push(describedLine(key, entry));
   }
   const identities = await cachedIdentities(ctx.dataDir);
   const readback = settingsReadback(
@@ -218,12 +209,8 @@ export async function runConfigList(
   };
 }
 
-/** Keys the listing shows elsewhere, or never: the limits have their own section. */
-const NOT_CHANGES: ReadonlySet<string> = new Set([
-  ...UNLISTED_KEYS,
-  'maxAutoSpend',
-  'sessionBudget',
-]);
+/** Keys the listing shows elsewhere: the limits have their own section. */
+const NOT_CHANGES: ReadonlySet<string> = new Set(['maxAutoSpend', 'sessionBudget']);
 
 /** A value in a few characters: `on`, `$0.10`, `none`. */
 function shortValue({ value }: RenderedValue): string {
@@ -706,8 +693,6 @@ function parseValue(key: ScalarConfigKey, value: string): string | string[] | bo
       return parseUsdToAtomic(value);
     case 'sendMaxAmount':
       return value === 'none' ? 'none' : parseUsdToAtomic(value);
-    case 'allowlistCreators':
-      return parseAllowlist(value);
     case 'baseUrl':
     case 'rpcUrl':
       return parseHttpUrl(value);
@@ -732,23 +717,6 @@ function parseBoolean(value: string): boolean {
   throw new CliError('USAGE', `Invalid boolean value: ${JSON.stringify(value)}`, {
     fix: 'Use "on" or "off" (or "true"/"false").',
   });
-}
-
-function parseAllowlist(value: string): string[] {
-  // "" clears to []; comma-split, trim, drop empties. Reject an entry with
-  // internal whitespace — a creator handle/address is a single token.
-  const entries = value
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-  for (const entry of entries) {
-    if (/\s/.test(entry)) {
-      throw new CliError('USAGE', `Invalid creator entry: ${JSON.stringify(entry)}`, {
-        fix: 'Creator entries cannot contain spaces; separate multiple with commas.',
-      });
-    }
-  }
-  return entries;
 }
 
 function parseHttpUrl(value: string): string {

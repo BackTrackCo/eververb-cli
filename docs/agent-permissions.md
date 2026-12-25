@@ -35,12 +35,11 @@ Installation and the first task add no optional retention or second-host questio
 
 ## What bounds a payment
 
-| Control             | Default and meaning                                                                                                                                                                     |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sessionBudget`     | $5 automatic spending shared across chats. Resets 24 hours after its window starts, not on a new chat. Zero blocks automatic payments; `none` removes this ceiling.                     |
-| `maxAutoSpend`      | $1.00 by default for one call's total, including multiple takes or comparison options. Any non-negative USD amount with up to 6 decimal places; `0` blocks positive automatic payments. |
-| Wallet balance      | No payment can exceed available funds.                                                                                                                                                  |
-| `allowlistCreators` | Optional restriction on which hosts may be paid. It is separate from harness permission to call a tool.                                                                                 |
+| Control         | Default and meaning                                                                                                                                                                     |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessionBudget` | $5 automatic spending shared across chats. Resets 24 hours after its window starts, not on a new chat. Zero blocks automatic payments; `none` removes this ceiling.                     |
+| `maxAutoSpend`  | $1.00 by default for one call's total, including multiple takes or comparison options. Any non-negative USD amount with up to 6 decimal places; `0` blocks positive automatic payments. |
+| Wallet balance  | No payment can exceed available funds.                                                                                                                                                  |
 
 Ordinary spending defaults apply before any answer. Explicit amount flags replace the named ordinary spending limits. Existing zero, unlimited and custom settings are preserved. Project settings can only tighten routing/context sharing; they cannot change wallet spending limits.
 

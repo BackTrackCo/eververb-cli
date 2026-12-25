@@ -401,7 +401,6 @@ describe('the hook legs and the routing fee', () => {
         policy: async () => ({
           maxAutoSpendAtomic: 250_000n,
           sessionBudgetAtomic: LEGACY_ROUTING_QUOTE_ATOMIC - 1n,
-          allowlistCreators: [],
         }),
       },
       // A spend limit, never checkout: the balance is not the cause.
@@ -481,7 +480,6 @@ describe('the hook legs and the routing fee', () => {
       policy: async () => ({
         maxAutoSpendAtomic: 0n,
         sessionBudgetAtomic: 5_000_000n,
-        allowlistCreators: [],
       }),
     });
     const answer = await runHookKind('prompt', prompt(), deps(fake.fetch, p));

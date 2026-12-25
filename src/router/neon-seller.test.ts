@@ -92,7 +92,6 @@ it('commits a batch call to the same ledger `eververb status` and the next autho
     policy: {
       maxAutoSpendAtomic: 1_000_000n,
       sessionBudgetAtomic: 5_000_000n,
-      allowlistCreators: [],
     },
   });
   const { fetchImpl, paid } = seller('7321');
@@ -127,7 +126,7 @@ it('counts a call whose voucher was sent but failed at its ceiling, and the next
   const account = privateKeyToAccount(generatePrivateKey());
   const authorizer = createLocalSpendAuthorizer({
     dir,
-    policy: { maxAutoSpendAtomic: 1_000_000n, sessionBudgetAtomic: 60_000n, allowlistCreators: [] },
+    policy: { maxAutoSpendAtomic: 1_000_000n, sessionBudgetAtomic: 60_000n },
   });
   // No charge header: the seller never said what it took.
   const { fetchImpl } = seller(undefined);
@@ -157,7 +156,6 @@ it('signs nothing and sends no voucher when the live 402 names another payee tha
     policy: {
       maxAutoSpendAtomic: 1_000_000n,
       sessionBudgetAtomic: 5_000_000n,
-      allowlistCreators: [],
     },
   });
   const signed: unknown[] = [];
@@ -211,7 +209,6 @@ it('replaces the reservation with the settled charge in one ledger update, and n
     policy: {
       maxAutoSpendAtomic: 1_000_000n,
       sessionBudgetAtomic: 5_000_000n,
-      allowlistCreators: [],
     },
   });
   const calls: string[] = [];
@@ -448,7 +445,6 @@ describe('what the seller quotes and accepts', () => {
       policy: {
         maxAutoSpendAtomic: 1_000n,
         sessionBudgetAtomic: 5_000_000n,
-        allowlistCreators: [],
       },
     });
     const batch = new BatchSeller({
@@ -481,7 +477,6 @@ describe('what the seller quotes and accepts', () => {
       policy: {
         maxAutoSpendAtomic: 1_000_000n,
         sessionBudgetAtomic: 5_000_000n,
-        allowlistCreators: [],
       },
     });
     const batch = new BatchSeller({
@@ -518,7 +513,6 @@ describe('what the seller quotes and accepts', () => {
     const policy = {
       maxAutoSpendAtomic: 1_000_000n,
       sessionBudgetAtomic: 5_000_000n,
-      allowlistCreators: [],
     };
     const authorizer = createLocalSpendAuthorizer({ dir, policy });
     // Free budget: the ceiling and 30,000 more, which is less than twice the ceiling.
@@ -561,7 +555,6 @@ describe('what the seller quotes and accepts', () => {
         policy: {
           maxAutoSpendAtomic: 1_000_000n,
           sessionBudgetAtomic: ceiling + ceiling / 2n,
-          allowlistCreators: [],
         },
       });
     const make = (key: string) =>
@@ -639,7 +632,6 @@ describe('what the seller quotes and accepts', () => {
             policy: {
               maxAutoSpendAtomic: 1_000n,
               sessionBudgetAtomic: budget,
-              allowlistCreators: [],
             },
           }),
           requestKey: key,
@@ -689,7 +681,7 @@ describe('what the seller quotes and accepts', () => {
       expect(outcomes.reduce((sum, { paid }) => sum + paid, 0)).toBe(1);
     });
 
-    it('gives the approval back when the allowlist still refuses the payment', async () => {
+    it('gives the approval back when the gate still refuses the payment', async () => {
       account = await payer();
       const left = { value: 1_000_000n };
       const restored: bigint[] = [];
@@ -699,14 +691,21 @@ describe('what the seller quotes and accepts', () => {
         terms: TERMS,
         provider: { getSigner: async () => account } as never,
         admit: async () => undefined,
-        authorizer: createLocalSpendAuthorizer({
-          dir,
-          policy: {
-            maxAutoSpendAtomic: 1_000n,
+        authorizer: {
+          ...createLocalSpendAuthorizer({
+            dir,
+            policy: { maxAutoSpendAtomic: 1_000n, sessionBudgetAtomic: null },
+          }),
+          authorize: async (req) => ({
+            decision: 'deny' as const,
+            reason: 'duplicate_in_flight' as const,
+            message: 'an identical request holds a reservation',
+            amountAtomic: req.amountAtomic,
+            sessionSpentAtomic: 0n,
             sessionBudgetAtomic: null,
-            allowlistCreators: ['somebody.else'],
-          },
-        }),
+            policyEnforcement: 'client-only' as const,
+          }),
+        },
         approval: {
           leftAtomic: left.value,
           consume: async (amount) => {
@@ -944,7 +943,6 @@ it('settles a streamed reply at its metered charge once it ends, and records it 
     policy: {
       maxAutoSpendAtomic: 1_000_000n,
       sessionBudgetAtomic: 5_000_000n,
-      allowlistCreators: [],
     },
   });
   const { fetchImpl: quoting, paid } = seller(undefined);
@@ -1005,7 +1003,6 @@ it('keeps a stream cut after its payment left counted at its ceiling', async () 
     policy: {
       maxAutoSpendAtomic: 1_000_000n,
       sessionBudgetAtomic: 5_000_000n,
-      allowlistCreators: [],
     },
   });
   const { fetchImpl: quoting } = seller(undefined);
@@ -1056,7 +1053,6 @@ async function streamingBatch(options: Partial<ConstructorParameters<typeof Batc
     policy: {
       maxAutoSpendAtomic: 1_000_000n,
       sessionBudgetAtomic: 5_000_000n,
-      allowlistCreators: [],
     },
   });
   const make = (extra: Partial<ConstructorParameters<typeof BatchSeller>[0]> = {}) =>
@@ -1317,7 +1313,6 @@ it('keeps the hold of a stream that runs 11 minutes until it settles', async () 
   const policy = {
     maxAutoSpendAtomic: 1_000_000n,
     sessionBudgetAtomic: 50_000n,
-    allowlistCreators: [],
   };
   const authorizer = createLocalSpendAuthorizer({ dir, policy, now: () => clock });
   // Another process that pays from the same ledger while the stream runs.

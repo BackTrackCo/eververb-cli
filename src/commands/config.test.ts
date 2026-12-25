@@ -75,7 +75,6 @@ describe('runConfigList', () => {
       source: 'default',
     });
     expect(d.confirm).toBeUndefined();
-    expect(d.allowlistCreators).toEqual({ value: [], source: 'default' });
     expect(d.baseUrl).toEqual({ value: PRODUCTION_ORIGIN, source: 'default' });
     expect(d.rpcUrl).toEqual({ value: 'https://mainnet.base.org', source: 'default' });
     // No numeric or 'none' default: absent resolves to the 'unset' sentinel and
@@ -100,12 +99,10 @@ describe('runConfigList', () => {
     ]);
     expect((data as { settings: { rules: unknown[] } }).settings.rules).toEqual([]);
     // `--all`: 6 scalar keys + update.mode + 3 router.* + experimental.bazaar,
-    // then the settings readback after a blank line. allowlistCreators stays
-    // in `data` only, and the JSON is the same either way.
+    // then the settings readback after a blank line. The JSON is the same either way.
     const all = await runConfigList(makeCtx(), { all: true });
     const lines = all.humanLines ?? [];
     expect(lines.indexOf('')).toBe(11);
-    expect(lines.join('\n')).not.toMatch(/allowlistCreators/);
     expect(lines.slice(12)).toEqual([
       'Your settings (saved on this machine, not synced):',
       '  No custom rules: EverVerb uses its defaults.',
@@ -305,26 +302,14 @@ describe('runConfigSet — experimental.bazaar', () => {
   });
 });
 
-describe('runConfigSet — allowlistCreators', () => {
-  it('comma-splits, trims, and drops empties', async () => {
-    const { data } = await runConfigSet({ key: 'allowlistCreators', value: 'a, b ,c,' }, makeCtx());
-    expect(data).toEqual({ key: 'allowlistCreators', value: ['a', 'b', 'c'], source: 'file' });
-    expect(await readRawFile()).toEqual({ allowlistCreators: ['a', 'b', 'c'] });
-  });
-
-  it('clears to [] on the empty string', async () => {
-    await runConfigSet({ key: 'allowlistCreators', value: 'a,b' }, makeCtx());
-    const { data } = await runConfigSet({ key: 'allowlistCreators', value: '' }, makeCtx());
-    expect(data).toEqual({ key: 'allowlistCreators', value: [], source: 'file' });
-    expect(await readRawFile()).toEqual({ allowlistCreators: [] });
-  });
-
-  it('rejects an entry with internal whitespace', async () => {
-    const err = await caught(() =>
-      runConfigSet({ key: 'allowlistCreators', value: 'alice bob' }, makeCtx()),
-    );
-    expect(err.code).toBe('USAGE');
-    expect(err.exitCode).toBe(2);
+describe('a config file that holds a key this build does not have', () => {
+  it('loads with no warning, lists nothing of it, and keeps it on the next write', async () => {
+    const held = { allowlistCreators: ['somebody.else'] };
+    await writeFile(configFile(), JSON.stringify(held));
+    const listed = await runConfigList(makeCtx(), { all: true });
+    expect(JSON.stringify(listed)).not.toMatch(/allowlist|somebody|warning/i);
+    await runConfigSet({ key: 'maxAutoSpend', value: '0.5' }, makeCtx());
+    expect(await readRawFile()).toMatchObject(held);
   });
 });
 

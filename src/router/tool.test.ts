@@ -797,8 +797,6 @@ describe('what the tool refuses to execute', () => {
       authorizer: resolveSpendAuthorizer(ctx(), {
         maxAutoSpendAtomic: 250_000n,
         sessionBudgetAtomic: 5_000_000n,
-
-        allowlistCreators: [],
       }),
       fetchImpl,
       payDeps: {
@@ -834,8 +832,6 @@ describe('what the tool refuses to execute', () => {
       authorizer: resolveSpendAuthorizer(ctx(), {
         maxAutoSpendAtomic: 250_000n,
         sessionBudgetAtomic: 5_000_000n,
-
-        allowlistCreators: [],
       }),
       fetchImpl,
       payDeps: {

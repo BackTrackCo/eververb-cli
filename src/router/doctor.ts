@@ -1321,7 +1321,6 @@ export function routingFeeRow(
       'Choose an amount that covers the routing fee or its deposit with `eververb config set maxAutoSpend <usd>`.',
     budget_reached:
       'Room comes back when the daily budget resets, or raise it with `eververb config set sessionBudget <usd>`.',
-    not_allowlisted: `Add ${host} to allowlistCreators, or clear the allowlist.`,
   };
   return {
     name,

@@ -159,12 +159,6 @@ describe('routingFeeRow', () => {
       "today's remaining spend limit does not cover this call",
       'Room comes back when the daily budget resets, or raise it with `eververb config set sessionBudget <usd>`.',
     ],
-    [
-      'not_allowlisted',
-      routing(READY, { feeRefusal: 'not_allowlisted' }),
-      'allowlistCreators does not include the router',
-      'Add tenjin.sh to allowlistCreators, or clear the allowlist.',
-    ],
   ])('names %s in today’s words and fix', (_why, verdict, detail, fix) => {
     expect(routingFeeRow({ canPayRouting: verdict }, 'tenjin.sh')).toEqual({
       name: 'routing fee',
