@@ -47,4 +47,27 @@ describe('requestRunOnce', () => {
     );
     expect(out).toMatchObject({ status: 'skipped', why: PAYMENT_FAILED, sent: true });
   });
+
+  it('sends again only once the first payment has been answered', async () => {
+    let answered = false;
+    const seen: boolean[] = [];
+    await requestRunOnce({ operation: 'x', run: 'r1', caps: { fee: 1n, service: 1n } }, {
+      baseUrl: 'https://router.example',
+      ctx: { flags: { timeout: 1000 } },
+      route: {
+        send: async () => {
+          seen.push(answered);
+          throw new RouteSkipped(seen.length === 1 ? DEADLINE_AFTER_PAYMENT_SENT : 'busy');
+        },
+        landed: () =>
+          new Promise<void>((resolve) =>
+            setTimeout(() => {
+              answered = true;
+              resolve();
+            }, 10),
+          ),
+      },
+    } as never);
+    expect(seen).toEqual([false, true]);
+  });
 });

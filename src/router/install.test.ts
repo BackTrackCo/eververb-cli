@@ -935,8 +935,6 @@ describe('the install readout and the status window', () => {
       policy: {
         maxAutoSpendAtomic: 1_000_000n,
         sessionBudgetAtomic: 1_000_000n,
-
-        allowlistCreators: [],
       },
     });
     await auth.authorize({ amountAtomic: 10_000n, creator: 's', requestKey: 'k' });

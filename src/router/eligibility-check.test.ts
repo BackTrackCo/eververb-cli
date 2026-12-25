@@ -17,7 +17,6 @@ const KEY = '0x' + '1f'.repeat(32);
 const POLICY: SpendPolicy = {
   maxAutoSpendAtomic: 10n ** 9n,
   sessionBudgetAtomic: null,
-  allowlistCreators: [],
 };
 
 let dir: string;

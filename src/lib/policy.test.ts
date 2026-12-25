@@ -6,7 +6,6 @@ function policy(over: Partial<SpendPolicy> = {}): SpendPolicy {
   return {
     maxAutoSpendAtomic: 1_000_000n, // $1 auto
     sessionBudgetAtomic: null, // disabled
-    allowlistCreators: [],
     ...over,
   };
 }
@@ -38,28 +37,6 @@ describe('evaluateSpendPolicy, price cap (--max-price)', () => {
     const r = evaluateSpendPolicy(policy(), req({ amountAtomic: 5n, maxPriceAtomic: 4n }));
     expect(r.decision).toBe('deny');
     expect(r.reason).toBe('price_cap_exceeded');
-  });
-});
-
-describe('evaluateSpendPolicy, allowlistCreators', () => {
-  it('denies a creator not on a non-empty allowlist', () => {
-    const r = evaluateSpendPolicy(
-      policy({ allowlistCreators: ['alice'] }),
-      req({ creator: 'iris' }),
-    );
-    expect(r.decision).toBe('deny');
-    expect(r.reason).toBe('not_allowlisted');
-  });
-  it('allows a listed creator (case-insensitive)', () => {
-    const r = evaluateSpendPolicy(
-      policy({ allowlistCreators: ['IRIS'] }),
-      req({ creator: 'iris' }),
-    );
-    expect(r.decision).toBe('allow');
-  });
-  it('an empty allowlist imposes no restriction', () => {
-    const r = evaluateSpendPolicy(policy({ allowlistCreators: [] }), req({ creator: 'anyone' }));
-    expect(r.decision).toBe('allow');
   });
 });
 
@@ -114,30 +91,10 @@ describe('automatic limits and mandatory manual consent', () => {
   it('even a small manual payment needs consent', () => {
     expect(evaluateSpendPolicy(policy(), req({ mode: 'manual' })).decision).toBe('confirm');
   });
-  it('manual consent does not override price or creator checks', () => {
+  it('manual consent does not override the price check', () => {
     expect(evaluateSpendPolicy(policy(), req({ mode: 'manual', maxPriceAtomic: 1n })).reason).toBe(
       'price_cap_exceeded',
     );
-    expect(
-      evaluateSpendPolicy(policy({ allowlistCreators: ['other'] }), req({ mode: 'manual' })).reason,
-    ).toBe('not_allowlisted');
-  });
-});
-
-describe('evaluateSpendPolicy, gate ordering', () => {
-  it('price cap is checked before allowlist', () => {
-    const r = evaluateSpendPolicy(
-      policy({ allowlistCreators: ['alice'] }),
-      req({ creator: 'iris', amountAtomic: 5n, maxPriceAtomic: 4n }),
-    );
-    expect(r.reason).toBe('price_cap_exceeded');
-  });
-  it('allowlist is checked before session budget', () => {
-    const r = evaluateSpendPolicy(
-      policy({ allowlistCreators: ['alice'], sessionBudgetAtomic: 1n }),
-      req({ creator: 'iris', amountAtomic: 999n }),
-    );
-    expect(r.reason).toBe('not_allowlisted');
   });
 });
 
@@ -178,13 +135,5 @@ describe('evaluatePlan', () => {
       reason: 'session_budget_exceeded',
     });
     expect(evaluatePlan(budget, set, 0n)).toMatchObject({ reason: 'above_auto_spend' });
-  });
-
-  it('holds every payee to the allowlist', () => {
-    const listed = policy({ allowlistCreators: ['x402.aispace.bot'] });
-    expect(evaluatePlan(listed, [step(1n), step(1n, 'blockrun.ai')], 0n)).toMatchObject({
-      decision: 'deny',
-      reason: 'not_allowlisted',
-    });
   });
 });

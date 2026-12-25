@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ROUTE_PAID_PATH, ROUTER_PATH, RouteSkipped, type DecisionRoute } from './decision';
-import { runPromptHook, type HookDeps } from './hooks';
+import { runPromptHook, type HookDeps, toolNamed } from './hooks';
 import { readOffer } from './operation-store';
 import { recordTermsTold } from './terms-notice';
 
@@ -35,7 +35,10 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-function router(answer: 'offer' | 'fee_required'): {
+function router(
+  answer: 'offer' | 'fee_required',
+  hint: string = LINE,
+): {
   fetchImpl: typeof fetch;
   urls: string[];
   bodies: Record<string, unknown>[];
@@ -59,7 +62,7 @@ function router(answer: 'offer' | 'fee_required'): {
                 price: '$0.0058',
               },
             ],
-            hint: LINE,
+            hint,
           }
         : {
             action: 'native',
@@ -111,6 +114,18 @@ describe('the prompt leg with a router that offers operations', () => {
     expect(fake.urls).toEqual([`${BASE}${ROUTER_PATH}`]);
     expect((fake.bodies[0]!.accepts as string[]).includes('operation')).toBe(true);
     expect((await readOffer(dir, OFFER_ID))?.operations[0]?.operation).toBe('x-post-search');
+  });
+
+  it('passes a line of nearly 2,000 characters on whole', async () => {
+    const models = 'a = Model A, photos, about $0.04; all = every one side by side. ';
+    const hint = `Ask them once which model, or all. ${models.repeat(28)}${LINE}`;
+    expect(hint.length).toBeGreaterThan(1_850);
+    expect(hint.length).toBeLessThanOrEqual(2_000);
+    const outcome = await runPromptHook(prompt(), deps(router('offer', hint).fetchImpl));
+    expect(outcome.action).toBe('offer');
+    // Only the call is renamed to the host's tool.
+    const shown = toolNamed(hint);
+    expect(JSON.stringify(outcome.response)).toContain(JSON.stringify(shown).slice(1, -1));
   });
 
   it('is never skipped behind a busy channel, and makes no routing payment', async () => {

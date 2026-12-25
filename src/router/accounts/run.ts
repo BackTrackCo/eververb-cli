@@ -20,7 +20,7 @@ import {
 import { personalSettingsAt } from '../settings';
 import { requestRefusedOffer } from '../operation-request';
 import { storeOffer } from '../operation-store';
-import { runOperation } from '../operation-run';
+import { failedUnpaid, runOperation, serviceRan } from '../operation-run';
 import { mergedInput, specInputProblems, specText } from '../spec-call';
 import {
   claimSpecPayment,
@@ -949,12 +949,9 @@ async function refusal(
       (switched.envelope['receipt'] as { routingFee?: { paid?: unknown } } | undefined)?.routingFee
         ?.paid === true;
     if (switched.envelope['status'] !== 'needs_input' || feePaid) {
-      const ran = !ranNothing(switched);
+      const ran = !ranNothing(switched) && !failedUnpaid(switched);
       await settleRefused(at, ran ? { to: task.id } : false);
-      const served = switched.envelope['receipt'] as { service?: { state?: string } } | undefined;
-      const tried =
-        !ran || (switched.envelope['status'] === 'failed' && served?.service?.state === 'not_paid');
-      const note = `${words.said} EverVerb ${tried ? 'tried' : 'ran'} its own tool for this job instead, as you set for ${account.label}.`;
+      const note = `${words.said} EverVerb ${serviceRan(switched) ? 'ran' : 'tried'} its own tool for this job instead, as you set for ${account.label}.`;
       return {
         ...switched,
         summary: `${note}\n${switched.summary}`,

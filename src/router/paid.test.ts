@@ -587,7 +587,7 @@ describe('resolving a settlement left unknown', () => {
   ])('%s', async (_, used, settlement, committed) => {
     const spend = createLocalSpendAuthorizer({
       dir,
-      policy: { maxAutoSpendAtomic: 0n, sessionBudgetAtomic: 0n, allowlistCreators: [] },
+      policy: { maxAutoSpendAtomic: 0n, sessionBudgetAtomic: 0n },
       now: () => NOW,
     });
     for (const [run, amount] of [
@@ -697,7 +697,6 @@ describe('resolving a settlement left unknown', () => {
       policy: {
         maxAutoSpendAtomic: 1_000_000n,
         sessionBudgetAtomic: 5_000_000n,
-        allowlistCreators: [],
       },
       now: () => NOW - 120_000,
     });
@@ -736,7 +735,6 @@ describe('resolving a settlement left unknown', () => {
       policy: {
         maxAutoSpendAtomic: 1_000_000n,
         sessionBudgetAtomic: 5_000_000n,
-        allowlistCreators: [],
       },
       now: () => NOW - 120_000,
     });

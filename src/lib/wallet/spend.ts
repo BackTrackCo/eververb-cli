@@ -59,7 +59,7 @@ export interface SpendRequest {
   requestKey?: string;
   /**
    * The hold a held plan made for this payment (`holdPlan`). While it is live the payment draws
-   * it: the plan already met both limits, so only the allowlist, `maxPriceAtomic` and the held
+   * it: the plan already met both limits, so only `maxPriceAtomic` and the held
    * amount are checked, and the reservation takes the live amount under the same id. A denial
    * frees the hold. An expired one gets the whole automatic check.
    */

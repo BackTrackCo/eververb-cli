@@ -9,6 +9,7 @@ import {
   markUnfunded,
   releaseHolds,
   spendSlot,
+  wasShortOfFunds,
   wasSpent,
   type PlanSlot,
 } from '../lib/spend-plan';
@@ -23,11 +24,11 @@ import {
   type OperationRow,
   type ToolSpec,
 } from './decision';
-import { ROUTING_FEE_PERCENT, unpaidSentence, type RunFee } from './fee';
+import { fundForCommand, ROUTING_FEE_PERCENT, unpaidSentence, type RunFee } from './fee';
 import type { TaskOffer } from './decision';
 import { maskDeep } from './paid';
 import { approveStep, planStop, quoteView, type PlanWords } from './plan';
-import type { LookupFooter } from './progress';
+import { SILENT_FOOTER, type LookupFooter } from './progress';
 import { inputLines } from './spec-call';
 import { claimSpecPayment, readKeptSpec, type KeptSpec } from './specs';
 import type { WireSettings } from './settings-wire';
@@ -367,6 +368,10 @@ function showOperation(operation: Operation): RequestToolResult {
       : `Price: about ${usd(expected + fee)} a run (${usd(expected)} for the service and ${usd(fee)} routing fee), up to ${usd(max + fee)}. Reading an operation is free. Nothing has been paid.`,
     inputs.length > 0 ? `Inputs:\n${inputs.join('\n')}` : 'Inputs: none.',
   ];
+  // The same lines, in the same place, as a tool's spec read.
+  if (operation.example !== undefined)
+    lines.push(`Example input: ${JSON.stringify(operation.example)}`);
+  if (operation.returns !== undefined) lines.push(`Returns: ${operation.returns}`);
   const call = `request({operation: ${JSON.stringify(operation.id)}, input: {...}})`;
   lines.push(`To run it, call ${call} with the inputs above. Nothing has been paid.`);
   return {
@@ -378,6 +383,8 @@ function showOperation(operation: Operation): RequestToolResult {
       label: operation.label,
       does: operation.does,
       input: operation.input,
+      ...(operation.example !== undefined ? { example: operation.example } : {}),
+      ...(operation.returns !== undefined ? { returns: operation.returns } : {}),
       price: {
         expected: usd(expected),
         routingFee: usd(fee),
@@ -449,24 +456,6 @@ function operationWords(label: string, fee: bigint, expected: bigint, max: bigin
     what: `one run of ${label}`,
     sentence: `One run of ${label} costs about ${usd(fee + expected)} and up to ${usd(fee + max)}, the routing fee included.`,
   };
-}
-
-/** The bare host of a URL the input holds, for page routing; none otherwise. */
-function hostOfInput(operation: Operation, input: Record<string, unknown>): string | undefined {
-  const properties = operation.input.properties;
-  if (properties === null || typeof properties !== 'object') return undefined;
-  for (const [name, schema] of Object.entries(properties as Record<string, { format?: unknown }>)) {
-    if (schema?.format !== 'uri' && schema?.format !== 'url') continue;
-    const value = input[name];
-    if (typeof value !== 'string') continue;
-    try {
-      const url = new URL(value);
-      if (url.protocol === 'https:' || url.protocol === 'http:') return url.hostname;
-    } catch {
-      // Not a URL: nothing to route by.
-    }
-  }
-  return undefined;
 }
 
 /**
@@ -596,7 +585,6 @@ export async function runOperation(
     // one re-send after a lost answer, one attempt on a person's yes after a lost
     // service reply, and a paid job's resume.
     const run = randomUUID();
-    const host = hostOfInput(operation, call.input);
     route = deps.route?.(
       settings.baseUrl,
       caps.fee,
@@ -610,7 +598,6 @@ export async function runOperation(
         run,
         caps,
         ...(call.offer !== undefined ? { offer: call.offer } : {}),
-        ...(host !== undefined ? { host } : {}),
         ...(call.choice !== undefined ? { choice: call.choice } : {}),
       },
       { ...decisionDeps, ...(route !== undefined ? { route } : {}) },
@@ -625,21 +612,30 @@ export async function runOperation(
       footer,
       route,
       approved !== undefined,
+      serviceSlot.amountAtomic,
     );
     if ('stop' in answered) return answered.stop;
     const { served, settingsHash, resent } = answered;
+    const sent = (stop: RequestToolResult) => ({
+      ...stop,
+      envelope: { ...stop.envelope, routingPaymentSent: true },
+    });
     if (served.action === 'run_set') {
       await footer.done('failed');
-      return fail(
-        'failed',
-        'The router answered a set of runs for one run, so nothing was paid to a service.',
+      return sent(
+        fail(
+          'failed',
+          'The router answered a set of runs for one run, so nothing was paid to a service.',
+        ),
       );
     }
     if (served.run !== run || served.operation !== call.operation) {
       await footer.done('failed');
-      return fail(
-        'failed',
-        'The router answered a different run than the one asked for, so nothing was paid to a service.',
+      return sent(
+        fail(
+          'failed',
+          'The router answered a different run than the one asked for, so nothing was paid to a service.',
+        ),
       );
     }
     const answer = served;
@@ -727,7 +723,9 @@ async function runAnswer(
   deps: RequestToolDeps,
   footer: LookupFooter,
   route: DecisionRoute | undefined,
-  approved = false,
+  approved: boolean,
+  /** The most the services of this call can cost, atomic. */
+  needs: bigint,
 ): Promise<
   | { stop: RequestToolResult }
   | { served: Served; settingsHash: string | undefined; resent: boolean }
@@ -747,7 +745,11 @@ async function runAnswer(
     // A reason that lasts (money, the wallet, a limit, the fee's price) is the
     // user's to hear once; a busy channel, a slow unlock or a top-up still on
     // its way is not.
-    const lasting = unpaidSentence(asked.why, 'agent', asked.quotedAtomic);
+    // A SHORT WALLET leads with what the run needs and the fund step.
+    const lasting =
+      asked.why === 'wallet_low'
+        ? `This ${label} run needs up to ${usd(needs)} for its service, more than your EverVerb balance. Ask the person once to add funds; on yes, run \`${fundForCommand(label, needs)}\`.`
+        : unpaidSentence(asked.why, 'agent', asked.quotedAtomic);
     const used = approved ? ' The approval is used, so a new call asks again.' : '';
     // A FEE PAYMENT THAT LEFT WITH NO ANSWER is not "nothing was routed".
     if (asked.sent === true) {
@@ -766,9 +768,11 @@ async function runAnswer(
         `${lasting ?? `EverVerb could not pay the routing fee in time for ${noun} (another routing payment was in progress, the wallet was still unlocking, or its balance could not be read); the next call usually works.`} Nothing was routed and no service was paid.`,
         {
           nextStep: `${
-            lasting !== null
-              ? 'Tell the user this once, and use your own tools for now.'
-              : 'Use your own tools for this one.'
+            asked.why === 'wallet_low'
+              ? AFTER_FUNDS
+              : lasting !== null
+                ? 'Tell the user this once, and use your own tools for now.'
+                : 'Use your own tools for this one.'
           }${used}`,
         },
       ),
@@ -883,6 +887,8 @@ interface Attempt {
   result: RequestToolResult;
   /** A payment may have left and no result came back. */
   maybePaid: boolean;
+  /** The service refused it as short of funds: asked for funds, never retried. */
+  short?: boolean;
   /** A result was delivered: the run is closed. */
   delivered: boolean;
   /** The service's payee address, for the receipt. */
@@ -980,6 +986,35 @@ function costOf(feePaid: bigint, serviceAtomic: bigint, possibly: boolean): stri
   ];
 }
 
+/** What follows a wallet too short for the service, once the fee is paid. */
+const AFTER_FUNDS = 'After the funds arrive, call request({operation, input}) again for a new run.';
+/** What an envelope says was paid for a run, or may have been. */
+type Money = {
+  routingFee?: { paid?: unknown };
+  service?: { state?: string };
+};
+
+/** Whether the run's service did its work, or was paid: a sentence may say it
+ *  `ran`. A stop, a refusal and a payment that may have left only `tried`. */
+export function serviceRan({ envelope }: RequestToolResult): boolean {
+  const money = envelope['receipt'] as Money | undefined;
+  return (
+    ['fulfilled', 'unverified', 'running'].includes(String(envelope['status'])) ||
+    money?.service?.state === 'paid'
+  );
+}
+
+/** A run that failed with nothing paid and no payment that may have left: it
+ *  did not happen, so the caller's own path is still open. */
+export function failedUnpaid({ envelope }: RequestToolResult): boolean {
+  const money = envelope['receipt'] as Money | undefined;
+  return (
+    envelope['status'] === 'failed' &&
+    envelope['routingPaymentSent'] !== true &&
+    money?.routingFee?.paid !== true &&
+    (money?.service?.state ?? 'not_paid') === 'not_paid'
+  );
+}
 /** What a stop says of the money once this run's fee is paid. */
 const FEE_SPENT = 'The routing fee of this run was paid, and a new call pays it again.';
 /** The stop sentences written for one payment, as they read after a paid fee.
@@ -1144,6 +1179,7 @@ async function attemptService(
     return {
       ...none,
       maybePaid: true,
+      ...(wasShortOfFunds(at.slot) ? { short: true } : {}),
       paidAtomic: money.amountAtomic,
       ...tx,
       result: { ...shown, envelope: { ...shown.envelope, receipt } },
@@ -1207,6 +1243,26 @@ async function attemptService(
   };
 }
 
+/** A set member that threw: nothing is known of its payment. */
+function unknownMember(payTo: string, maxAtomic: bigint): Attempt {
+  const reason =
+    'A service payment may have left and no result came back. Check `eververb payments` before running this again.';
+  const result = fail('failed', reason);
+  return {
+    result: {
+      ...result,
+      envelope: {
+        ...result.envelope,
+        receipt: receiptOf(0n, payTo, { state: 'possibly_paid', amountAtomic: 0n, maxAtomic }),
+      },
+    },
+    maybePaid: true,
+    delivered: false,
+    payTo,
+    paidAtomic: 0n,
+  };
+}
+
 /**
  * A PROVIDER PAYMENT THAT MAY HAVE LEFT: the receipt with both payments, a
  * stop, and where the host asks the person, one quote for a new attempt under
@@ -1229,6 +1285,27 @@ async function maybePaidResult(
     ...(attempt.txHash !== undefined ? { txHash: attempt.txHash } : {}),
   });
   const shown = scrubbed(attempt.result, answer.spec);
+  // THE SERVICE ANSWERED: the wallet is short. No reply was lost, and a second
+  // attempt cannot work before funds arrive, so the balance leads and none is offered.
+  if (attempt.short === true) {
+    const reason = `${String(shown.envelope['reason'] ?? '')} ${FEE_SPENT}`;
+    return {
+      isError: true,
+      summary: `${reason}\nReceipt: routing fee ${usd(feePaid)} paid, service payment possibly sent (${label}).`,
+      envelope: {
+        ...shown.envelope,
+        status: 'failed',
+        reason,
+        operation: operation.id,
+        run: answer.run,
+        service: label,
+        possiblyPaid: true,
+        receipt,
+        cost: costOf(feePaid, attempt.paidAtomic, true),
+        nextStep: AFTER_FUNDS,
+      },
+    };
+  }
   const headline = `A service payment for ${operation.label} may have left, and no result came back, so nothing more was paid.`;
   let quote: Record<string, unknown> | undefined;
   let nextStep =
@@ -1561,6 +1638,7 @@ export async function runOperationSet(
       footer,
       route,
       approved !== undefined,
+      serviceTotal,
     );
     if ('stop' in answered) return answered.stop;
     const { served, settingsHash, resent } = answered;
@@ -1609,52 +1687,59 @@ export async function runOperationSet(
         },
       };
     }
-    const results: {
-      key?: string;
-      label: string;
-      result: RequestToolResult;
-      maybePaid: boolean;
-      paidAtomic: bigint;
-      maxAtomic: bigint;
-    }[] = [];
-    for (const [index, { member, tried, slot }] of paired.entries()) {
-      const one: RunDecision = {
-        action: 'run',
-        run,
-        operation: call.operation,
-        expiresAt: served.expiresAt,
-        routingFeeAtomic: '0',
-        spec: member.spec,
-      };
-      const attempt = await attemptService(
-        {
-          answer: one,
-          operation: tried.operation,
-          input: call.input,
-          slot,
-          claim: `${run}~${index}`,
-          feePaid: 0n,
-          setFeePaid: feePaid > 0n,
-          attemptNumber: index + 1,
-          ...(settingsHash !== undefined ? { settingsHash } : {}),
-        },
-        deps,
-        footer,
-        reportDeps,
-      );
-      results.push({
-        ...(member.key !== undefined ? { key: member.key } : {}),
-        label: member.label,
-        result: attempt.result,
-        maybePaid: attempt.maybePaid,
-        paidAtomic: attempt.paidAtomic,
-        maxAtomic: slot.amountAtomic,
-      });
-    }
+    // THE MEMBERS PAY TOGETHER. The whole set met the limits, and holds its room, or has
+    // a person's yes, as one plan before the fee was paid; each member signs only on its
+    // own slot under its own claim, so running them at once lets nothing more through.
+    const results = await Promise.all(
+      paired.map(async ({ member, tried, slot }, index) => {
+        const one: RunDecision = {
+          action: 'run',
+          run,
+          operation: call.operation,
+          expiresAt: served.expiresAt,
+          routingFeeAtomic: '0',
+          spec: member.spec,
+        };
+        const attempt = await attemptService(
+          {
+            answer: one,
+            operation: tried.operation,
+            input: call.input,
+            slot,
+            claim: `${run}~${index}`,
+            feePaid: 0n,
+            setFeePaid: feePaid > 0n,
+            attemptNumber: index + 1,
+            ...(settingsHash !== undefined ? { settingsHash } : {}),
+          },
+          deps,
+          SILENT_FOOTER,
+          reportDeps,
+          // A MEMBER THAT THREW must not take the others' results with it. What it
+          // signed is unknown, so it reads as a payment that may have left.
+        ).catch((): Attempt => unknownMember(member.spec.payTo, slot.amountAtomic));
+        return {
+          ...(member.key !== undefined ? { key: member.key } : {}),
+          label: member.label,
+          result: attempt.result,
+          maybePaid: attempt.maybePaid,
+          short: attempt.short === true,
+          paidAtomic: attempt.paidAtomic,
+          maxAtomic: slot.amountAtomic,
+        };
+      }),
+    );
     const said = (result: RequestToolResult) => String(result.envelope['status']);
     const done = results.filter(({ result }) => said(result) === 'fulfilled').length;
     const running = results.filter(({ result }) => said(result) === 'running').length;
     const maybe = results.some(({ maybePaid }) => maybePaid);
+    // A member short of funds answered: its ask leads, and it is no lost reply.
+    const short = results.find((member) => member.short);
+    const lost = results.some((member) => member.maybePaid && !member.short);
+    const ask =
+      short === undefined
+        ? ''
+        : `${String(short.result.envelope['reason'] ?? '')}${feePaid > 0n ? ` ${FEE_SPENT}` : ''}\n`;
     const payments = results.map(({ result }) => {
       const receipt = result.envelope['receipt'] as { service?: unknown } | undefined;
       return receipt?.service ?? null;
@@ -1675,7 +1760,7 @@ export async function runOperationSet(
     const SET_ONLY = new Set(['status', 'operation', 'run', 'service', 'receipt', 'cost']);
     return {
       isError: status === 'failed',
-      summary: `${done} of ${results.length} runs fulfilled${running > 0 ? `, ${running} still running` : ''}, routing fees ${usd(feePaid)} in all.\n${lines.join('\n')}`,
+      summary: `${ask}${done} of ${results.length} runs fulfilled${running > 0 ? `, ${running} still running` : ''}, routing fees ${usd(feePaid)} in all.\n${lines.join('\n')}`,
       envelope: {
         status,
         operation: call.operation,
@@ -1700,18 +1785,20 @@ export async function runOperationSet(
           ...(maybePaid ? { possiblyPaid: true } : {}),
           payment: payments[index],
         })),
-        ...(maybe
+        ...(maybe ? { possiblyPaid: true } : {}),
+        ...(lost
           ? {
-              possiblyPaid: true,
               nextStep:
                 'A service payment may have left and no result came back. Tell the user, and check `eververb payments` before running this again.',
             }
-          : running > 0
-            ? {
-                nextStep:
-                  'A member is still running: call request({job}) with its job id for its result. Nothing more is paid.',
-              }
-            : {}),
+          : short !== undefined
+            ? { nextStep: AFTER_FUNDS }
+            : running > 0
+              ? {
+                  nextStep:
+                    'A member is still running: call request({job}) with its job id for its result. Nothing more is paid.',
+                }
+              : {}),
         cost: [
           `routing fees ${toMoney(feePaid.toString()).usd} USD`,
           `service prices ${toMoney(results.reduce((sum, one) => sum + (one.maybePaid ? 0n : one.paidAtomic), 0n).toString()).usd} USD`,

@@ -40,6 +40,9 @@ export const OperationSchema = z.object({
   price: z.object({ expectedAtomic: Digits, maxAtomic: Digits, feeAtomic: Digits }),
   free: z.boolean(),
   kind: z.string().min(1).max(120),
+  /** What comes back, and one input to send. */
+  returns: z.string().min(1).max(500).optional(),
+  example: z.record(z.string(), z.unknown()).optional(),
 });
 export type Operation = z.infer<typeof OperationSchema>;
 
@@ -135,15 +138,13 @@ export function buildOperationReadBody(request: {
 
 /**
  * THE RUN REQUEST: the operation, the run id this client picked, the amounts it
- * approved, the offer it follows and, for an operation whose input holds a URL, the
- * URL's bare host for page routing. It carries no input text.
+ * approved and the offer it follows. It carries nothing of the input.
  */
 export function buildRunBody(request: {
   operation: string;
   run: string;
   caps: { fee: bigint; service: bigint };
   offer?: string;
-  host?: string;
   choice?: string;
   count?: number;
   bazaar: boolean;
@@ -157,7 +158,6 @@ export function buildRunBody(request: {
     run: request.run,
     caps: { fee: request.caps.fee.toString(), service: request.caps.service.toString() },
     ...(request.offer !== undefined ? { offer: request.offer } : {}),
-    ...(request.host !== undefined ? { host: request.host } : {}),
     ...(request.choice !== undefined ? { choice: request.choice } : {}),
     ...(request.count !== undefined ? { count: request.count } : {}),
     accepts: acceptsFor(request.bazaar, request.settings !== undefined, true),

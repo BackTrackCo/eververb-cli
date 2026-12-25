@@ -138,17 +138,6 @@ describe('the fee an operation run was approved for', () => {
     await payer.idle();
   });
 
-  it('is still held to the creator allowlist when a person approved it', async () => {
-    const fake = new FakeRouter({ amount: '750' });
-    const policy = { ...TEST_POLICY, allowlistCreators: ['someone-else.example'] };
-    const payer = new RoutingPayer(payerDeps(fake, dir, wallet, { policy: async () => policy }));
-    const refused = await send(payer.routeFor(BASE, 750n, true), fake).catch((err: unknown) => err);
-    expect(refused).toBeInstanceOf(RouteSkipped);
-    expect((refused as RouteSkipped).why).toBe('not_allowlisted');
-    expect(fake.settledFees).toBe(0);
-    await payer.idle();
-  });
-
   it('is still held to its amount when a person approved it', async () => {
     const fake = new FakeRouter({ amount: '1500', legacy: true });
     const payer = new RoutingPayer(payerDeps(fake, dir, wallet));

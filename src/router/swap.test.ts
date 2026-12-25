@@ -509,6 +509,21 @@ describe('the swap of a bound operation input', () => {
     expect(net.provider).toEqual([]);
   });
 
+  it.each([
+    ['the router answers 429', () => Promise.resolve(new Response('{}', { status: 429 }))],
+    ['the router cannot be reached', () => Promise.reject(new TypeError('fetch failed'))],
+  ])('hands the search back when %s on the run', async (_, fail) => {
+    const net = taskNetwork();
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+      String(input) === RUN_PATH ? fail() : net.fetchImpl(input, init)) as typeof fetch;
+    const { hook, request } = depsFor(fetchImpl);
+    const ran = await runSwap(event(), hook, request);
+    expect(ran.envelope).toMatchObject({ status: 'native', swap: 'handback' });
+    expect(ran.summary).not.toContain('EverVerb ran');
+    expect(ran.summary).toContain('before anything was paid');
+    expect(net.provider).toEqual([]);
+  });
+
   it('does not say it ran a pick that stopped before its service', async () => {
     const net = taskNetwork({
       type: 'object',

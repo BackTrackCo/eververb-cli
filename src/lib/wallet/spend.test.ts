@@ -19,7 +19,6 @@ function policy(over: Partial<SpendPolicy> = {}): SpendPolicy {
     maxAutoSpendAtomic: 1_000_000n,
     sessionBudgetAtomic: null, // disabled
 
-    allowlistCreators: [],
     ...over,
   };
 }
@@ -532,13 +531,6 @@ describe('a payment drawn from a held plan', () => {
   });
 
   it.each<[string, Partial<SpendPolicy>, bigint | undefined, bigint, string]>([
-    [
-      'a payee that is not allowed',
-      { allowlistCreators: ['router.test'] },
-      undefined,
-      100_000n,
-      'not_allowlisted',
-    ],
     ['a price over --max-price', {}, 90_000n, 100_000n, 'price_cap_exceeded'],
     ['a price over the held amount', {}, undefined, 100_001n, 'above_auto_spend'],
   ])('removes the hold it denies for %s', async (_label, change, maxPrice, amount, reason) => {

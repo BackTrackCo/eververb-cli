@@ -144,7 +144,6 @@ export const ROUTING_FEE_KEY = 'routing-fee:';
 
 /** A spend refusal, as the reason the call was not paid. */
 const REFUSED: Partial<Record<PolicyReason, string>> = {
-  not_allowlisted: 'not_allowlisted',
   session_budget_exceeded: 'budget_reached',
   above_auto_spend: 'limit_below_deposit',
 };
@@ -156,11 +155,10 @@ export function refusedWhy(reason: PolicyReason): string {
 
 /**
  * THE CHECKS OF ONE FEE WITH NO SPEND WRITE, at the amount quoted: the per-call
- * limit, the creator allowlist (the router's host) and an explicit zero daily
- * limit. Null when those checks allow the fee. A worker lane makes them for
- * each fee, its deposit being its spend. A tool's fee counts toward both limits
- * when it is sent; a run's plan, or a person, already passed them, so only the
- * allowlist is left (`approved`).
+ * limit and an explicit zero daily limit. Null when those checks allow the fee.
+ * A worker lane makes them for each fee, its deposit being its spend. A tool's
+ * fee counts toward both limits when it is sent; a run's plan, or a person,
+ * already passed them (`approved`).
  */
 export function feeRefusal(
   policy: SpendPolicy,
@@ -170,16 +168,8 @@ export function feeRefusal(
   approved = false,
 ): string | null {
   // AN APPROVED FEE passes the automatic limits, as every approved quote's
-  // payment does (`spend-plan.ts`). The allowlist still binds it.
-  if (approved) {
-    const manual = evaluateSpendPolicy(policy, {
-      mode: 'manual',
-      amountAtomic: feeAtomic,
-      creator: host,
-      sessionSpentAtomic: 0n,
-    });
-    return manual.decision === 'deny' ? refusedWhy(manual.reason) : null;
-  }
+  // payment does (`spend-plan.ts`).
+  if (approved) return null;
   const evaluation = evaluateSpendPolicy(
     { ...policy, sessionBudgetAtomic: policy.sessionBudgetAtomic === 0n ? 0n : null },
     { mode: 'automatic', amountAtomic: feeAtomic, creator: host, sessionSpentAtomic: 0n },
@@ -246,10 +236,6 @@ const UNPAID: Record<string, { reason: string; fix: string }> = {
   budget_reached: {
     reason: "today's remaining spend limit does not cover this call",
     fix: 'Your balance is fine, and adding funds would not help. The limit frees up as the 24 hours pass, or raise it with `eververb config set sessionBudget <usd>`.',
-  },
-  not_allowlisted: {
-    reason: 'allowlistCreators does not include the router',
-    fix: 'Run `eververb doctor`.',
   },
   payment_failed: {
     reason: 'the routing payment failed',

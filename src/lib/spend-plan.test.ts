@@ -18,7 +18,6 @@ afterEach(async () => {
 const policy = (over: Partial<SpendPolicy> = {}): SpendPolicy => ({
   maxAutoSpendAtomic: 2_000_000n,
   sessionBudgetAtomic: 2_000_000n,
-  allowlistCreators: [],
   ...over,
 });
 
@@ -64,10 +63,9 @@ describe('a plan that is held', () => {
     expect((await readSpendSummary(dir))!.reservations).toHaveLength(1);
   });
 
-  it.each<[string, Partial<SpendPolicy>, 'over' | 'refused']>([
+  it.each<[string, Partial<SpendPolicy>, 'over']>([
     ['a plan over the per-call limit', { maxAutoSpendAtomic: 1_000_000n }, 'over'],
     ['a plan over the daily budget', { sessionBudgetAtomic: 1_000_000n }, 'over'],
-    ['a payee that is not allowed', { allowlistCreators: ['someone-else.test'] }, 'refused'],
   ])('writes nothing for %s', async (_label, change, outcome) => {
     const admission = await admitPlan(PLAN, { dataDir: dir, policy: policy(change), hold: true });
     expect(admission).toHaveProperty(outcome);

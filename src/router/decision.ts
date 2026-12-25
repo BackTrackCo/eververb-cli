@@ -1458,6 +1458,9 @@ export interface DecisionRoute {
   /** A fee this route paid from the wallet has a record that `eververb
    *  payments` lists. */
   listed?: () => boolean;
+  /** Resolves once a payment that outlived its call has been answered, or the
+   *  payer has given up on it. */
+  landed?: () => Promise<void>;
 }
 
 /** The paid route gave this call no answer: the wallet locked, low or over

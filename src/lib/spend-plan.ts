@@ -31,7 +31,7 @@ import {
 
 export interface PlannedPayment {
   amountAtomic: bigint;
-  /** The payee's host: the policy's creator identity. */
+  /** The payee's host. */
   creator: string;
 }
 
@@ -123,11 +123,7 @@ export interface PlanOver {
   budgetLeftAtomic: bigint | null;
 }
 
-export type PlanAdmission =
-  | { admitted: PlanSlot[] }
-  | { over: PlanOver }
-  /** A payee outside `allowlistCreators`: no one's yes clears that. */
-  | { refused: { message: string } };
+export type PlanAdmission = { admitted: PlanSlot[] } | { over: PlanOver };
 
 /** Admit a plan against local spend policy, without a balance preflight. */
 export async function admitPlan(
@@ -183,7 +179,6 @@ function notAdmitted(
   policy: SpendPolicy,
   spentAtomic: bigint,
 ): PlanAdmission {
-  if (evaluation.reason === 'not_allowlisted') return { refused: { message: evaluation.message } };
   const budget = policy.sessionBudgetAtomic;
   return {
     over: {

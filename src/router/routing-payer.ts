@@ -140,7 +140,7 @@ export class LocalSendBlocked extends Error {
  *   it: $0.05 ({@link routingDepositAtomic}: $0.01 below $0.10 liquid, more
  *   only when a fee needs more, keeping one cent, or a run's service total, in
  *   the wallet). Each fee counts from the moment it is sent, against the
- *   per-call limit, the rolling daily budget and the creator allowlist. A run's
+ *   per-call limit and the rolling daily budget. A run's
  *   plan, or a person's yes, already passed both limits, so its fee draws the
  *   plan's hold; a paid call with no plan is authorized as one automatic
  *   payment. A channel answer that proves no fee was taken (a 4xx or 5xx, a
@@ -349,7 +349,6 @@ const ROUTING_BLOCKED: ReadonlySet<string> = new Set([
   'wallet_low',
   'limit_below_deposit',
   'budget_reached',
-  'not_allowlisted',
   FEE_ABOVE_CEILING,
 ]);
 
@@ -838,6 +837,7 @@ export class RoutingPayer {
       },
       paid: () => calls.at(-1)?.paidAnswer === true,
       listed: () => exact.fee?.listing !== undefined,
+      landed: () => this.tail,
       authorized: () => {
         const last = calls.at(-1);
         return last?.paid === true ? (last.quoted ?? 0n) : 0n;
@@ -1308,10 +1308,8 @@ export class RoutingPayer {
     if (call.limitAtomic !== undefined && quoted > call.limitAtomic) {
       throw refused(FEE_ABOVE_CEILING);
     }
+    // The run's plan or a person passed both limits, so only the wallet is left.
     const policy = await this.deps.policy();
-    // The run's plan or a person passed both limits; the allowlist still holds.
-    const rule = feeRefusal(policy, call.host, quoted, true);
-    if (rule !== null) throw refused(rule);
     const signer = await this.unlockedSigner(call.until);
     // The fee leaves the wallet now, so a balance nobody could read stops it.
     const balance = await this.readBalance(call, signer.address);
@@ -1846,7 +1844,7 @@ export class RoutingPayer {
   /**
    * A MODEL LANE'S DEPOSIT IS AN AUTOMATIC PAYMENT: the SDK's target under the
    * per-call limit, reserved through the spend authorizer, so it counts against
-   * both limits and the creator allowlist. A spend the authorizer denies
+   * both limits. A spend the authorizer denies
    * refuses it, and nothing is paid.
    */
   private async countedDeposit(

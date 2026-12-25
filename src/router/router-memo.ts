@@ -25,7 +25,7 @@ import { PRIVATE, writePrivate } from './store-files';
  *   402 or 429 (an older server answers 400), so it has no `warm` form. For
  *   {@link WARM_ABSENT_MS} a deposit rides the next paid call, as it did
  *   before the form existed. A 402, 429, 5xx or no answer backs off instead.
- * - `task-absent`: the free route answered an offer request from a task
+ * - `operation-absent`: the free route answered an offer request from a task
  *   client with `fee_required`, so the router predates routed tasks. For
  *   {@link OPERATION_ABSENT_MS} every offer goes to the paid route as it did before
  *   the free route took offers, with no free request first.
