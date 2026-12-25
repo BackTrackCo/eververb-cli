@@ -209,8 +209,9 @@ export async function requestRun(
 /**
  * THE RUN, SENT AGAIN WITH ITS OWN ID AFTER A LOST ANSWER. The router serves a
  * run id it already answered the same answer at $0, so a reply lost after the
- * fee was signed costs no second fee: the payer waits out the first request
- * (`tail`), and a re-send finds the stored answer. One re-send only, and only
+ * fee was signed costs no second fee. A first request still in flight has no
+ * stored answer yet, so the re-send waits for it to be answered (`landed`,
+ * which the payer's own ceiling bounds). One re-send only, and only
  * for an outcome that may have lost the answer: a payment sent with the call's
  * time over, a payment that failed on the wire, or no answer at all.
  */
@@ -224,6 +225,7 @@ export async function requestRunOnce(
       (first.why === DEADLINE_AFTER_PAYMENT_SENT || first.why === PAYMENT_FAILED)) ||
     (first.status === 'failed' && first.noAnswer === true && first.unreachable !== true);
   if (!mayHaveLostIt) return first;
+  await deps.route?.landed?.();
   const again = await requestRun(request, deps);
   // A payment that went out on the first send stays on the record when the
   // re-send ends without one (a busy channel, no answer), so the caller does

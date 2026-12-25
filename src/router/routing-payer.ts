@@ -644,6 +644,7 @@ export class RoutingPayer {
       deposited: () => settledIn(calls),
       toppedUp: () => this.takeToppedUp(),
       paid: () => calls.at(-1)?.paidAnswer === true,
+      landed: () => this.tail,
       authorized: () => {
         const last = calls.at(-1);
         return last?.paid === true ? (last.quoted ?? 0n) : 0n;

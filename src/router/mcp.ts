@@ -105,7 +105,7 @@ const CONFIG_RULE =
   'exact name with `eververb config names <word>`, run the operation (`eververb config <command> ' +
   '--help` shows its flags) and tell the user its readback. A name error suggests the fix. ' +
   'Those settings only change what EverVerb offers on its own: a tool the user asks for by name ' +
-  "still runs through `{tool}`. Never change EverVerb's settings yourself.";
+  "still runs through `{operation}`, or `{tool}` for a free one. Never change EverVerb's settings yourself.";
 
 /**
  * WHERE THE USER'S OWN ACCOUNTS ARE CONNECTED (plan 37), in the server
@@ -563,9 +563,10 @@ export function buildRouterMcpServer(opts: RouterMcpOptions = {}): McpServer {
           .string()
           .optional()
           .describe(
-            'Sent alone: a few words for a need, or "" for every tool by kind. Lists the operations, each with its input fields. ' +
-              'available to run, each with its id, name, what it does and its price. Free. The ' +
-              'names a settings rule takes come from `eververb config names` instead.',
+            'Sent alone: a few words for a need, or "" for every tool by kind. Lists the tools ' +
+              'available to run, each with its id, name, what it does and its price, a paid ' +
+              'operation with its input fields too. Free. The names a settings rule takes come ' +
+              'from `eververb config names` instead.',
           ),
         tool: z
           .string()
