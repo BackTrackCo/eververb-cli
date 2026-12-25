@@ -126,7 +126,7 @@ A signed payment authorization can be charged after the process stops. Treat it 
 
 ### Approval
 
-An over-limit call returns `needs_approval` before payment. In Claude Code 2.1.214+, an `approve` tool shows the host's own prompt with the quote's total and purchase; that prompt is the approval, in every permission mode. The quote is single-use, lasts ten minutes and runs unchanged. If the service payment is refused for low funds, the quote stays open, so the person can add funds and approve it again. Any other stop uses the quote, and a new call asks again. An approved call is manual spending outside automatic headroom, still bounded by the balance.
+An over-limit call returns `needs_approval` before payment. In Claude Code 2.1.214+, an `approve` tool shows the host's own prompt with the quote's total and purchase; that prompt is the approval, in every permission mode. The quote is single-use, lasts ten minutes and runs unchanged. If the run stops only because your balance is too low for the routing fee or a service, and no service was paid, the quote stays open, so the person can add funds and approve it again. Any other stop uses the quote, and a new call asks again. An approved call is manual spending outside automatic headroom, still bounded by the balance.
 
 Hosts without this prompt, Codex included, refuse the over-limit call. A quote file or an agent's claim of approval cannot authorize a stored quote; only the host prompt can. A subagent cannot get approval and receives only automatically payable offers.
 
