@@ -15,9 +15,11 @@ import {
   ROUTE_PAID_PATH,
   ROUTER_PATH,
   RouteSkipped,
+  TOP_UP_PENDING,
   acceptsFor,
   type DecisionRoute,
 } from './decision';
+import { TOP_UP_PENDING_SENTENCE } from './fee';
 import { runApproveTool, runRequestTool, type RequestToolDeps } from './tool';
 import * as specs from './specs';
 import { runRequestCommand } from './operation-command';
@@ -775,6 +777,21 @@ describe('an only rule', () => {
 });
 
 describe('a run its wallet could not pay for', () => {
+  it.each([true, false])(
+    'never says nothing was paid while a top-up may be on its way (sent: %s)',
+    async (sent) => {
+      const stub = new Stub({ lead: SPEC_A() }, [A]);
+      const d = deps(stub, {}, () => async () => {
+        throw new RouteSkipped(TOP_UP_PENDING, { sent });
+      });
+      const result = await runRequestTool({ operation: OP, input: INPUT }, d);
+      expect(result.summary).toContain(TOP_UP_PENDING_SENTENCE);
+      expect(JSON.stringify(result)).not.toMatch(/nothing was|Nothing was/);
+      expect(result.envelope).toMatchObject({ status: 'native', topUpPending: true });
+      expect('routingPaymentSent' in result.envelope).toBe(sent);
+    },
+  );
+
   it('leads with the balance and the fund step, and offers no second attempt', async () => {
     const stub = new Stub({ lead: SPEC_A() }, [A]);
     const d = deps(stub, { approves: true }, () => async () => {

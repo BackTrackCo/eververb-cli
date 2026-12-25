@@ -21,6 +21,7 @@ import {
   type PluginLaunch,
   type RouterDoctorDeps,
 } from './doctor';
+import { ALLOWLIST_SENTENCE } from './terms-notice';
 import { canPayRouting, canSign, type SignVerdict, type Verdict } from './eligibility';
 import { CHANNEL_DEPOSIT_ATOMIC } from './fee';
 import { FakeRouter } from './fee-test-utils';
@@ -637,6 +638,17 @@ describe('runRouterDoctor, with its seams injected', () => {
         : (out as { data: { checks: RouterCheck[] } }).data.checks;
     return { out, checks, by: Object.fromEntries(checks.map((c) => [c.name, c])) };
   }
+
+  it('lists a config list that no longer limits payments, only when the file holds it', async () => {
+    expect((await run()).by.allowlistCreators).toBeUndefined();
+    await mkdir(data, { recursive: true });
+    await writeFile(join(data, 'config.json'), JSON.stringify({ allowlistCreators: ['x.test'] }));
+    expect((await run()).by.allowlistCreators).toMatchObject({
+      status: 'warn',
+      required: false,
+      detail: ALLOWLIST_SENTENCE,
+    });
+  });
 
   it('checks the probe quote instead of the cheaper fallback without paying either', async () => {
     const router = new FakeRouter({ amount: '300000', legacy: true });

@@ -9,7 +9,7 @@ import type { SpendPolicy } from '../lib/policy';
 import { readSpendSummary } from '../lib/wallet/spend';
 import { FEE_ABOVE_CEILING } from './fee';
 import { FakeRouter, TEST_POLICY, payerDeps } from './fee-test-utils';
-import { ROUTE_PAID_PATH, RouteSkipped } from './decision';
+import { ROUTE_PAID_PATH, RouteSkipped, TOP_UP_PENDING } from './decision';
 import { LocalSendBlocked, RoutingPayer } from './routing-payer';
 
 /** An operation's own quote binds the payer even when the configured limit is higher. */
@@ -391,5 +391,124 @@ describe('a run whose wallet cannot pay its service', () => {
     if (outcome === 'paid') expect((await sent).ok).toBe(true);
     else await expect(sent).rejects.toMatchObject({ why: outcome });
     await payer.idle();
+  });
+});
+
+describe('a top-up whose receipt is late', () => {
+  const DAY = { ...TEST_POLICY, sessionBudgetAtomic: 100_000n };
+  const pay = async (payer: RoutingPayer, fake: FakeRouter, run: string) => {
+    const outcome = await send(runRoute(payer, 750n, { run }), fake).then(
+      (response) => (response.ok ? 'paid' : 'not paid'),
+      (err: unknown) => (err as RouteSkipped).why,
+    );
+    await payer.idle();
+    return outcome;
+  };
+
+  it('is used from the chain, and no second one is signed', async () => {
+    const fake = new FakeRouter({ amount: '750' });
+    fake.settlementPending = 'landed';
+    const payer = new RoutingPayer(payerDeps(fake, dir, wallet, { policy: async () => DAY }));
+    expect(await pay(payer, fake, 'run-0')).toBe(TOP_UP_PENDING);
+    for (let i = 1; i < 6; i += 1) expect(await pay(payer, fake, `run-${i}`)).toBe('paid');
+    expect(fake.deposits).toBe(1);
+    expect(fake.settledFees).toBe(5);
+  });
+
+  it('is waited for while it has not reached the chain, also by a new process', async () => {
+    const fake = new FakeRouter({ amount: '750' });
+    fake.settlementPending = 'in_flight';
+    const now = 1_800_000_000_000;
+    const deps = () => payerDeps(fake, dir, wallet, { policy: async () => DAY, now: () => now });
+    expect(await pay(new RoutingPayer(deps()), fake, 'run-0')).toBe(TOP_UP_PENDING);
+    const sent = fake.paidRequests();
+    const next = new RoutingPayer(deps());
+    for (let i = 1; i < 6; i += 1) expect(await pay(next, fake, `run-${i}`)).toBe(TOP_UP_PENDING);
+    expect(fake.paidRequests()).toBe(sent);
+    fake.settlementPending = null;
+    fake.land();
+    expect(await pay(next, fake, 'run-6')).toBe('paid');
+    expect(fake.deposits).toBe(1);
+  });
+
+  it('is signed again once its authorization can no longer be used', async () => {
+    const fake = new FakeRouter({ amount: '750' });
+    fake.settlementPending = 'in_flight';
+    let now = 1_800_000_000_000;
+    const payer = new RoutingPayer(
+      payerDeps(fake, dir, wallet, { policy: async () => DAY, now: () => now }),
+    );
+    expect(await pay(payer, fake, 'run-0')).toBe(TOP_UP_PENDING);
+    fake.settlementPending = null;
+    // The fake quotes 15 seconds for the authorization, as the router does.
+    now += 30_000;
+    expect(await pay(payer, fake, 'run-1')).toBe('paid');
+    expect(fake.deposits).toBe(1);
+  });
+
+  it.each(['insufficient_funds', 'invalid_batch_settlement_evm_channel_busy'])(
+    'is not remembered for a refusal that sent nothing (%s)',
+    async (reason) => {
+      const fake = new FakeRouter({ amount: '750' });
+      fake.depositError = reason;
+      const payer = new RoutingPayer(payerDeps(fake, dir, wallet, { policy: async () => DAY }));
+      expect(await pay(payer, fake, 'run-0')).not.toBe(TOP_UP_PENDING);
+      fake.depositError = null;
+      expect(await pay(payer, fake, 'run-1')).toBe('paid');
+      expect(fake.deposits).toBe(1);
+    },
+  );
+
+  it('is waited for after an answer that never came', async () => {
+    const fake = new FakeRouter({ amount: '750' });
+    let lost = true;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      if (lost && request.headers.has('payment-signature')) throw new TypeError('fetch failed');
+      return fake.fetch(request);
+    };
+    const payer = new RoutingPayer(
+      payerDeps(fake, dir, wallet, { policy: async () => DAY, fetchImpl }),
+    );
+    const through = async (run: string) => {
+      const why = await runRoute(payer, 750n, { run })
+        .send(`${BASE}${ROUTE_PAID_PATH}`, {
+          method: 'POST',
+          timeoutMs: 5000,
+          jsonBody: {},
+          fetchImpl,
+        } as Parameters<typeof httpRequest>[1])
+        .then(
+          () => 'paid',
+          (err: unknown) => (err as RouteSkipped).why,
+        );
+      await payer.idle();
+      return why;
+    };
+    expect(await through('run-0')).toBe(TOP_UP_PENDING);
+    lost = false;
+    expect(await through('run-1')).toBe(TOP_UP_PENDING);
+    expect(fake.deposits).toBe(0);
+  });
+
+  it('signs nothing when the channel cannot be read, and pays no fee', async () => {
+    const fake = new FakeRouter({ amount: '750' });
+    let readable = true;
+    fake.settlementPending = 'landed';
+    const payer = new RoutingPayer(
+      payerDeps(fake, dir, wallet, {
+        policy: async () => DAY,
+        readContract: (async (args: never) => {
+          if (!readable) throw new Error('rpc down');
+          return fake.readContract(args);
+        }) as never,
+      }),
+    );
+    expect(await pay(payer, fake, 'run-0')).toBe(TOP_UP_PENDING);
+    readable = false;
+    const sent = fake.paidRequests();
+    expect(await pay(payer, fake, 'run-1')).toBe('chain_unreadable');
+    expect(fake.paidRequests()).toBe(sent);
+    expect(fake.deposits).toBe(1);
   });
 });
