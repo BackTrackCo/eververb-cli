@@ -31,7 +31,7 @@ export interface SpendRequest {
 /**
  * `allow`: within policy, proceed silently. `confirm`: an approval is required ,
  * the caller satisfies it with `--yes`, an interactive prompt, or refuses. `deny`:
- * a hard gate blocked it (price cap, allowlist, session budget); NOT satisfiable
+ * a hard gate blocked it (price cap, session budget); NOT satisfiable
  * by `--yes` or a prompt.
  */
 export type SpendDecision = 'allow' | 'confirm' | 'deny';

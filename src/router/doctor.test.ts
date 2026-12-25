@@ -150,8 +150,8 @@ describe('routingFeeRow', () => {
     [
       'limit_below_deposit',
       routing(READY, { depositRefusal: 'limit_below_deposit' }),
-      'the per-call spend limit cannot cover the routing fee or its deposit',
-      'Choose an amount that covers the routing fee or its deposit with `eververb config set maxAutoSpend <usd>`.',
+      'the per-call limit does not cover the routing fee',
+      'Choose an amount that covers the routing fee with `eververb config set maxAutoSpend <usd>`.',
     ],
     [
       'budget_reached',

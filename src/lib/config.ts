@@ -31,7 +31,7 @@ export type RouterContext = (typeof ROUTER_CONTEXTS)[number];
  * for it: the global file validates it here, and a project's
  * `.tenjin/config.json` and `config.local.json` go through
  * {@link parseRouterLayer}. Both keys only ever tighten, which is why a
- * project file may carry them; a key that loosens (spend, allowlist, enabling,
+ * project file may carry them; a key that loosens (spend, enabling,
  * base URL) must never join this object. `routerSettings` in
  * router/settings.ts is the one reader of the resolved values.
  */

@@ -226,7 +226,7 @@ describe('routerSettings', () => {
 
 /**
  * THE PROJECT LAYER ONLY TIGHTENS, and that holds only while it carries these
- * two keys. A key that loosens (spend, allowlist, enabling, base URL) must not
+ * two keys. A key that loosens (spend, enabling, base URL) must not
  * enter it; adding one means deleting this test first.
  */
 /**

@@ -1,5 +1,4 @@
-import { evaluateSpendPolicy, type SpendPolicy } from '../lib/policy';
-import { readSpendSummary, spentOf } from '../lib/spend-ledger';
+import type { SpendPolicy } from '../lib/policy';
 import { readUsdcBalance } from '../lib/usdc-balance';
 import { describeWallet } from '../lib/wallet';
 import type { WalletProvider, WalletVerification } from '../lib/wallet/provider';
@@ -17,9 +16,7 @@ import {
   CHANNEL_DEPOSIT_ATOMIC,
   feeRefusal,
   LEGACY_ROUTING_QUOTE_ATOMIC,
-  refusedWhy,
   routingDepositAtomic,
-  routingDepositRoom,
 } from './fee';
 import { UNKNOWN_DETAIL } from './wallet-reasons';
 
@@ -54,7 +51,6 @@ export interface EligibilityInput {
     o: { timeoutMs: number; fetchImpl?: typeof fetch },
   ) => Promise<bigint | null>;
   readCredit?: (dataDir: string, address: string) => Promise<bigint>;
-  readSpent?: (dataDir: string) => Promise<bigint>;
 }
 
 export interface Eligibility {
@@ -75,13 +71,6 @@ export interface Eligibility {
 /** An unknown verdict worded from UNKNOWN_DETAIL. */
 function unknownSign(reason: 'check_failed' | 'not_checked'): SignVerdict {
   return { status: 'unknown', reason, detail: UNKNOWN_DETAIL[reason]! };
-}
-
-/** The spent total the deposit is evaluated against: the ledger as an
- *  authorization would see it, and nothing for an absent one. */
-async function defaultReadSpent(dataDir: string): Promise<bigint> {
-  const ledger = await readSpendSummary(dataDir);
-  return ledger === null ? 0n : spentOf(ledger);
 }
 
 /**
@@ -126,8 +115,7 @@ async function check(input: EligibilityInput, facts: WalletFacts): Promise<Eligi
   const { sign, savedSign } = await signing(input, facts, describeError);
   const source = sign.status === 'ready' ? (sign.source ?? null) : null;
 
-  const [spent, creditAtomic, balanceAtomic] = await Promise.all([
-    (input.readSpent ?? defaultReadSpent)(input.dataDir).catch(() => null),
+  const [creditAtomic, balanceAtomic] = await Promise.all([
     address === null
       ? Promise.resolve(null)
       : (input.readCredit ?? channelCredit)(input.dataDir, address).catch(() => null),
@@ -139,30 +127,25 @@ async function check(input: EligibilityInput, facts: WalletFacts): Promise<Eligi
         }).catch(() => null),
   ]);
 
-  // Check the entire fee against the per-call limit, but only the shortfall
-  // needs new daily room. A smaller top-up can still cover the quote.
+  // The entire fee meets the limits (`feeRefusal`). A deposit meets none: it is
+  // the user's own money set aside, sized as the payer sizes it.
   const quoteAtomic = input.quoteAtomic ?? LEGACY_ROUTING_QUOTE_ATOMIC;
   const credit = creditAtomic ?? 0n;
   const neededAtomic = quoteAtomic > credit ? quoteAtomic - credit : 0n;
-  const deposit = evaluateSpendPolicy(input.policy, {
-    mode: 'automatic',
-    amountAtomic: neededAtomic,
-    creator: input.host,
-    sessionSpentAtomic: spent ?? 0n,
-  });
+  const maxAtomic = neededAtomic > CHANNEL_DEPOSIT_ATOMIC ? neededAtomic : CHANNEL_DEPOSIT_ATOMIC;
   const depositAtomic = routingDepositAtomic({
     suggestedAtomic: CHANNEL_DEPOSIT_ATOMIC,
     neededAtomic,
     balanceAtomic,
-    perCallAtomic: routingDepositRoom(input.policy, spent ?? 0n),
-    maxAtomic: input.policy.maxAutoSpendAtomic,
+    perCallAtomic: maxAtomic,
+    maxAtomic,
   });
   const routing = canPayRouting({
     quoteAtomic,
     feeRefusal: feeRefusal(input.policy, input.host, quoteAtomic),
     sign,
     creditAtomic,
-    depositRefusal: deposit.decision === 'allow' ? null : refusedWhy(deposit.reason),
+    depositRefusal: null,
     depositAtomic,
     balanceAtomic,
   });

@@ -140,9 +140,7 @@ export async function runBalance(
     humanLines: [
       `${label('Balance')}${paint(ctx.io, 'bold', dollars(atomic))}${low ? `  ${paint(ctx.io, 'yellow', 'low')}` : ''}`,
       `${label('Limits')}${limitsLine(policy)}`,
-      ...(creditAtomic > 0n
-        ? [`${label('Set aside')}about ${dollars(creditAtomic)} for routing`]
-        : []),
+      ...(creditAtomic > 0n ? [`  Set aside for routing fees: ${dollars(creditAtomic)}`] : []),
       ...(modelRoutingCreditAtomic > 0n
         ? [
             `${label('Model fee')}about ${dollars(modelRoutingCreditAtomic)} set aside for model routing`,

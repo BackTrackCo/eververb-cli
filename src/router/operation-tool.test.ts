@@ -45,7 +45,9 @@ const INPUT = { query: 'x402 min_faves:5' };
 const OFFER_ID = '0195f3a1-6c4d-7a2b-9e10-5f6a7b8c9d01';
 
 let dir: string;
+let budget = 5_000_000n;
 beforeEach(async () => {
+  budget = 5_000_000n;
   dir = await mkdtemp(join(tmpdir(), 'router-operation-'));
   await mkdir(join(dir, '.git'));
   await writeFile(
@@ -159,6 +161,8 @@ interface ServiceScript {
   dropsReply?: boolean;
   /** Awaited before the paid leg is answered. */
   held?: () => Promise<void>;
+  /** The provider refuses the input before it asks for any payment. */
+  refusesInput?: boolean;
   /** The facilitator refuses the payment because the wallet is short. */
   shortOfFunds?: boolean;
   /** The status of the paid answer (a job's submit answers 202). */
@@ -179,6 +183,8 @@ interface Answer {
   offerExtra?: Record<string, unknown>;
   /** The members a `choice: "all"` or `count` run is served as. */
   set?: { key?: string; spec: Record<string, unknown> }[];
+  /** How many takes of a count the router serves, when fewer than asked. */
+  served?: number;
   /** The router refuses the run, at $0, with this code. */
   noRun?: string;
   /** Other operations, by id, each with its own read. */
@@ -272,7 +278,10 @@ class Stub {
       if (this.answer.set !== undefined && (body?.choice === 'all' || body?.count !== undefined)) {
         const members =
           body?.count !== undefined
-            ? Array.from({ length: Number(body.count) }, () => this.answer.set![0]!)
+            ? Array.from(
+                { length: this.answer.served ?? Number(body.count) },
+                () => this.answer.set![0]!,
+              )
             : this.answer.set;
         this.feePayments += 1;
         this.runs.set(run, { settled: true });
@@ -312,6 +321,7 @@ class Stub {
     }
     const service = this.services.find((s) => s.url === url);
     if (service === undefined) throw new Error(`unscripted request to ${url}`);
+    if (service.refusesInput === true) return json({ error: 'bad query' }, 400);
     if (!signed) {
       if (service.rejects !== undefined) return json({ error: 'bad input' }, service.rejects);
       return json({}, 402, {
@@ -358,6 +368,8 @@ function deps(
     limits: (bigint | undefined)[];
     services: (bigint | undefined)[];
     approved: (boolean | undefined)[];
+    /** The service requests made by the time each refill was asked for. */
+    refills: number[];
   };
 } {
   const routed = {
@@ -365,10 +377,11 @@ function deps(
     limits: [] as (bigint | undefined)[],
     services: [] as (bigint | undefined)[],
     approved: [] as (boolean | undefined)[],
+    refills: [] as number[],
   };
   const open = resolveSpendAuthorizer(ctx(), {
     maxAutoSpendAtomic: 250_000n,
-    sessionBudgetAtomic: 5_000_000n,
+    sessionBudgetAtomic: budget,
   } as never);
   const authorizer = open;
   return {
@@ -391,7 +404,10 @@ function deps(
         routed.sent += 1;
         return httpRequest(url, { ...options, fetchImpl: stub.fetch });
       };
-      return { send: route !== undefined ? route(send) : send };
+      return {
+        send: route !== undefined ? route(send) : send,
+        refill: () => routed.refills.push(stub.serviceRequests()),
+      };
     },
     ...over,
     routed,
@@ -592,6 +608,28 @@ describe('every call is a new run', () => {
     expect(stub.feePayments).toBe(1);
     expect(stub.calls.some((c) => c.url === SERVICE_B)).toBe(false);
   });
+
+  it('does not say that a refused input came before any payment when the fee was paid', async () => {
+    const stub = new Stub({ lead: SPEC_A() }, [{ ...A, refusesInput: true }]);
+    const result = await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
+    expect(result.envelope).toMatchObject({
+      receipt: { routingFee: { paid: true }, service: { state: 'not_paid' } },
+      nextStep: 'Fix the input and call again.',
+    });
+    expect(result.envelope.reason).toBe(
+      'the service rejected this input, so the service was not paid (HTTP 400): see providerError. The routing fee of this run was paid, and a new call pays it again. Fix the input and call again.',
+    );
+  });
+
+  it('does not say that nothing was paid when the fee of the run was', async () => {
+    const lead = serviceSpec(SERVICE_A, PAYEE_A, 'service-a', { priceVaries: true });
+    const stub = new Stub({ lead }, [{ ...A, live: '9000' }]);
+    const result = await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
+    expect(result.envelope).toMatchObject({ receipt: { routingFee: { paid: true } } });
+    expect(result.envelope.reason).toBe(
+      'The live price is higher than the approved $0.0055, so the service was not paid. The routing fee of this run was paid, and a new call pays it again. Change the input (a smaller size, a shorter clip, fewer items) and call again.',
+    );
+  });
 });
 
 describe('one quote for both payments', () => {
@@ -623,6 +661,175 @@ describe('one quote for both payments', () => {
     const d = deps(stub);
     await runRequestTool({ operation: OP, input: INPUT }, d);
     expect(d.routed.approved).toEqual([false]);
+  });
+});
+
+/** A daily budget of exactly `atomic`, in the file and in the authorizer the service pays with. */
+async function dailyBudget(atomic: bigint): Promise<void> {
+  budget = atomic;
+  await writeFile(
+    join(dir, 'config.json'),
+    JSON.stringify({ maxAutoSpend: '250000', sessionBudget: atomic.toString() }),
+  );
+}
+
+const ledgerFile = async () => JSON.parse(await readFile(join(dir, 'spend.json'), 'utf8'));
+
+describe('a run holds its whole plan', () => {
+  it('pays its service within a budget of exactly the plan total, and counts the live price', async () => {
+    // The fee of 250 and the service maximum of 5500: nothing is left over.
+    await dailyBudget(5750n);
+    const stub = new Stub({ lead: SPEC_A() }, [A]);
+    const result = await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
+    expect(result.envelope).toMatchObject({ status: 'fulfilled' });
+    expect((await ledgerFile()).committedAtomic).toBe('5000');
+  });
+});
+
+describe('a hold that no payment used', () => {
+  const holds = async () => (await ledgerFile()).reservations;
+
+  it('is freed when the router refuses the run', async () => {
+    const stub = new Stub({ lead: SPEC_A(), noRun: 'no_service' }, [A]);
+    const result = await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
+    expect(result.envelope).toMatchObject({ status: 'native' });
+    expect(await holds()).toEqual([]);
+  });
+
+  it('is freed when the service behind the operation wants other fields', async () => {
+    const lead = serviceSpec(SERVICE_A, PAYEE_A, 'service-a', {
+      input: {
+        type: 'object',
+        properties: { handle: { type: 'string' } },
+        required: ['handle'],
+        additionalProperties: false,
+      },
+    });
+    const stub = new Stub({ lead }, [A]);
+    const result = await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
+    expect(result.envelope).toMatchObject({ status: 'needs_input' });
+    expect(await holds()).toEqual([]);
+  });
+
+  it('is freed for each take the router did not serve', async () => {
+    const stub = new Stub({ lead: SPEC_A(), set: [{ spec: SPEC_A() }], served: 1 }, [A]);
+    const result = await runRequestTool({ operation: OP, input: INPUT, count: 2 }, deps(stub));
+    expect(result.envelope).toMatchObject({ status: 'fulfilled' });
+    expect(await holds()).toEqual([]);
+  });
+
+  it('leaves the refill of the routing channel until the service is paid', async () => {
+    const stub = new Stub({ lead: SPEC_A() }, [A]);
+    const d = deps(stub);
+    await runRequestTool({ operation: OP, input: INPUT }, d);
+    expect(d.routed.refills).toEqual([2]);
+  });
+});
+
+describe('an only rule', () => {
+  it('goes with the run, and a run it leaves no service for pays nothing', async () => {
+    const policy = {
+      version: 1,
+      block: [],
+      only: [
+        {
+          scope: { kind: 'global' },
+          dimension: 'capability',
+          targets: [{ kind: 'category', id: 'search' }],
+        },
+      ],
+      prefer: [],
+      preferSpeed: false,
+    };
+    await writeFile(
+      join(dir, 'config.json'),
+      JSON.stringify({
+        maxAutoSpend: '250000',
+        sessionBudget: '5000000',
+        router: { policy },
+      }),
+    );
+    const stub = new Stub({ lead: SPEC_A(), noRun: 'no_service' }, [A]);
+    const result = await runRequestTool({ operation: OP, input: INPUT }, deps(stub));
+    expect(result.envelope).toMatchObject({ status: 'native' });
+    const run = stub.calls.find((call) => call.body?.['run'] !== undefined)!;
+    expect(run.body!['settings']).toMatchObject({ policy: { only: policy.only } });
+    expect(stub.calls.filter((call) => call.signed)).toEqual([]);
+    expect((await ledgerFile()).committedAtomic).toBe('0');
+  });
+});
+
+describe('a run its wallet could not pay for', () => {
+  it('leads with the balance and the fund step, and offers no second attempt', async () => {
+    const stub = new Stub({ lead: SPEC_A() }, [A]);
+    const d = deps(stub, { approves: true }, () => async () => {
+      throw new RouteSkipped('wallet_low');
+    });
+    const result = await runRequestTool({ operation: OP, input: INPUT }, d);
+    expect(result.summary).toMatch(
+      /run needs up to .*more than your EverVerb balance.*eververb fund/,
+    );
+    expect((result.envelope as { nextStep: string }).nextStep).toContain('After the funds arrive');
+    expect(result.summary).toContain('Nothing was routed and no service was paid.');
+    expect(result.envelope).not.toHaveProperty('quote');
+    expect(result.envelope).not.toHaveProperty('possiblyPaid');
+  });
+
+  it('leaves the approved quote open, and runs on the next yes', async () => {
+    await writeFile(
+      join(dir, 'config.json'),
+      JSON.stringify({ maxAutoSpend: '4000', sessionBudget: '5000000' }),
+    );
+    const stub = new Stub({ lead: SPEC_A() }, [A]);
+    let short = true;
+    const d = deps(stub, { approves: true }, (send) => async (url, options) => {
+      if (short) throw new RouteSkipped('wallet_low');
+      return send(url, options);
+    });
+    const stopped = await runRequestTool({ operation: OP, input: INPUT }, d);
+    const quote = stopped.envelope.quote as { id: string; total: string; what: string };
+    const approval = { quote: quote.id, total: quote.total, what: quote.what };
+    expect((await runApproveTool(approval, d)).envelope).toMatchObject({
+      status: 'native',
+      quote: { id: quote.id },
+    });
+    expect((await readQuote(dir, quote.id))?.usedAt).toBeUndefined();
+    short = false;
+    expect((await runApproveTool(approval, d)).envelope).toMatchObject({ status: 'fulfilled' });
+  });
+});
+
+describe('the receipt total', () => {
+  const receiptOf = async (stub: Stub, over: Record<string, unknown> = {}) =>
+    (await runRequestTool({ operation: OP, input: INPUT, ...over }, deps(stub))).envelope
+      .receipt as Record<string, unknown>;
+
+  it('is the fee and the service, listed first', async () => {
+    const receipt = await receiptOf(new Stub({ lead: SPEC_A() }, [A]));
+    expect(Object.keys(receipt)).toEqual(['total', 'routingFee', 'service']);
+    expect(receipt.total).toEqual({ amount: '$0.00525', state: 'paid' });
+  });
+
+  it('is the fee alone when no service was paid', async () => {
+    const stub = new Stub({ lead: SPEC_A() }, [{ ...A, live: '6000' }]);
+    expect((await receiptOf(stub)).total).toEqual({ amount: '$0.00025', state: 'paid' });
+  });
+
+  it('is uncertain, up to the approved maximum, when a service payment may have left', async () => {
+    const stub = new Stub({ lead: SPEC_A() }, [{ ...A, dropsReply: true }]);
+    expect((await receiptOf(stub)).total).toEqual({
+      amount: '$0.00025',
+      state: 'uncertain',
+      upTo: '$0.00575',
+    });
+  });
+
+  it('is the fees and every service of a set', async () => {
+    const stub = new Stub({ lead: SPEC_A(), set: [{ spec: SPEC_A() }] }, [A]);
+    expect((await receiptOf(stub, { count: 2 })).total).toEqual({
+      amount: '$0.0105',
+      state: 'paid',
+    });
   });
 });
 

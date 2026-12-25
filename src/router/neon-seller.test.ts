@@ -592,7 +592,7 @@ describe('what the seller quotes and accepts', () => {
 
   // Failure caught by review (money): an approval made every later call of the job pay past the
   // limits. It follows the tool payer: a quote's yes pays ONE payment over the per-call limit or the
-  // day's budget as an approved payment (the allowlist still applies), spent once; the next call goes
+  // day's budget as an approved payment, spent once; the next call goes
   // back to the normal checks, and concurrent calls cannot spend the same approval twice.
   describe('a payment the person approved past a limit', () => {
     const CEILING = BigInt(priceOf(body)); // what the seller stub's 402 asks for

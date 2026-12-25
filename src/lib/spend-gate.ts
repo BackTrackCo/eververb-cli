@@ -26,6 +26,8 @@ export interface SpendGateInput {
   maxPriceAtomic?: bigint;
   /** The same-turn duplicate guard's identity for this request; see SpendRequest. */
   requestKey?: string;
+  /** The held plan's reservation this payment draws; see SpendRequest. */
+  reservationId?: string;
   /** --yes: bypasses the interactive confirm only, never a cap or a deny. */
   yes: boolean;
   /** Interactive-confirm seam; defaults to a TTY y/n prompt. */
@@ -51,6 +53,7 @@ export async function gateSpend(input: SpendGateInput): Promise<string | undefin
     creator: input.creator,
     ...(input.maxPriceAtomic !== undefined ? { maxPriceAtomic: input.maxPriceAtomic } : {}),
     ...(input.requestKey !== undefined ? { requestKey: input.requestKey } : {}),
+    ...(input.reservationId !== undefined ? { reservationId: input.reservationId } : {}),
   });
   if (authorization.decision === 'deny') {
     throw new CliError('POLICY_REFUSED', authorization.message, {

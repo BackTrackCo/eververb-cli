@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -18,7 +18,6 @@ import { CLIENT_ACCEPTS, requestDecision, RouteSkipped } from './decision';
 import { checkEligibility } from './eligibility-check';
 import {
   CHANNEL_DEPOSIT_ATOMIC,
-  ROUTING_DEPOSIT_TARGET_ATOMIC,
   LEGACY_ROUTING_QUOTE_ATOMIC,
   payerDir,
   unpaidSentence,
@@ -182,7 +181,7 @@ function unlockFails(reason: UnlockReason): () => Promise<never> {
 }
 
 describe('RoutingPayer', () => {
-  // The SDK supplies the buffer; small wallets use a one-cent target.
+  // $0.05, and $0.01 for a small wallet; only the fee counts as spend.
   it.each<[string, { amount?: string; walletAtomic?: bigint; perCall?: bigint }, bigint]>([
     ['a $10 wallet signs the $0.05 hint', { walletAtomic: 10_000_000n }, 50_000n],
     ['a $0.50 wallet signs the $0.05 hint', { walletAtomic: 500_000n }, 50_000n],
@@ -192,11 +191,7 @@ describe('RoutingPayer', () => {
     ['a $0.05 wallet uses the $0.01 deposit', { walletAtomic: 50_000n }, 10_000n],
     ['a $0.015 wallet shrinks to $0.005', { walletAtomic: 15_000n, amount: '600' }, 5_000n],
     ['the exact voucher deficit leaves one cent', { walletAtomic: 10_600n, amount: '600' }, 600n],
-    [
-      'a $0.015 per-call limit under a $0.001 quote signs the limit',
-      { amount: '1000', perCall: 15_000n },
-      15_000n,
-    ],
+    ['a $0.015 per-call limit does not bound it', { amount: '1000', perCall: 15_000n }, 50_000n],
   ])('sizes the deposit: %s', async (_label, o, signed) => {
     const router = new FakeRouter(o.amount !== undefined ? { amount: o.amount } : {});
     const p = payer(router, {
@@ -206,7 +201,7 @@ describe('RoutingPayer', () => {
     const result = await routeOnce(p, router);
     expect(result.status).toBe('decided');
     expect([...router.channels.values()][0]?.balance).toBe(signed);
-    expect((await readSpendSummary(dir))?.committedAtomic).toBe(signed.toString());
+    expect((await readSpendSummary(dir))?.committedAtomic).toBe(o.amount ?? '3000');
     // Only the fixed quote uses warm. The cheaper answers deposit inline.
     expect(router.warms).toBe(o.amount === undefined ? 1 : 0);
     expect(router.deposits).toBe(1);
@@ -218,7 +213,7 @@ describe('RoutingPayer', () => {
     const p = payer(router, { walletAtomic: 20_000n });
     expect((await routeOnce(p, router)).status).toBe('decided');
     expect([...router.channels.values()][0]?.balance).toBe(10_000n);
-    expect((await readSpendSummary(dir))?.committedAtomic).toBe('10000');
+    expect((await readSpendSummary(dir))?.committedAtomic).toBe('600');
   });
 
   it('refuses a wallet below the reserve plus the deficit as wallet_low, and signs nothing', async () => {
@@ -265,7 +260,8 @@ describe('RoutingPayer', () => {
       );
       expect(read).toHaveBeenCalledTimes(1);
       expect(router.paidRequests()).toBe(0);
-      expect(await readSpendSummary(dir)).toBeNull();
+      await p.idle();
+      expect(await readSpendSummary(dir)).toMatchObject({ committedAtomic: '0', reservations: [] });
     },
   );
 
@@ -306,7 +302,8 @@ describe('RoutingPayer', () => {
     expect(skippedWhy(await pending, router)).toBe('balance_unreadable');
     expect(read).toHaveBeenCalledExactlyOnceWith(wallet.address, bound);
     expect(router.paidRequests()).toBe(0);
-    expect(await readSpendSummary(dir)).toBeNull();
+    await p.idle();
+    expect(await readSpendSummary(dir)).toMatchObject({ committedAtomic: '0', reservations: [] });
   });
 
   // Production answers `<code>: <detail>`; only the code is matched.
@@ -365,23 +362,21 @@ describe('RoutingPayer', () => {
       const p = payer(router, { walletAtomic, policy_: { maxAutoSpendAtomic: 1_000_000n } });
       const result = await routeOnce(p, router);
       expect(unpaidWhy(result)).toBeUndefined();
-      expect([...router.channels.values()][0]?.balance).toBe(ROUTING_DEPOSIT_TARGET_ATOMIC);
-      expect((await readSpendSummary(dir))?.committedAtomic).toBe(
-        ROUTING_DEPOSIT_TARGET_ATOMIC.toString(),
-      );
+      expect([...router.channels.values()][0]?.balance).toBe(CHANNEL_DEPOSIT_ATOMIC);
+      expect((await readSpendSummary(dir))?.committedAtomic).toBe(FLOOR.toString());
     },
   );
 
-  it('uses the SDK fallback when the 402 carries no extra.minDeposit', async () => {
+  it('deposits $0.05 when the 402 carries no extra.minDeposit', async () => {
     const router = new FakeRouter({ amount: '1000', minDeposit: null });
     const result = await routeOnce(payer(router), router);
     expect(result.status).toBe('decided');
-    expect([...router.channels.values()][0]?.balance).toBe(5_000n);
+    expect([...router.channels.values()][0]?.balance).toBe(CHANNEL_DEPOSIT_ATOMIC);
   });
 
-  it('reserves the last daily deposit only once when two wallets race', async () => {
+  it('reserves the last fee of the day only once when two wallets race', async () => {
     const router = new FakeRouter();
-    const budget = { sessionBudgetAtomic: CHANNEL_DEPOSIT_ATOMIC };
+    const budget = { sessionBudgetAtomic: FLOOR };
     const first = payer(router, { policy_: budget });
     const second = payer(router, {
       policy_: budget,
@@ -391,11 +386,29 @@ describe('RoutingPayer', () => {
     expect(results.map(unpaidWhy).filter(Boolean)).toEqual(['budget_reached']);
     expect(router.deposits).toBe(1);
     expect(router.settledFees).toBe(1);
-    expect((await readSpendSummary(dir))?.committedAtomic).toBe(CHANNEL_DEPOSIT_ATOMIC.toString());
+    expect((await readSpendSummary(dir))?.committedAtomic).toBe(FLOOR.toString());
     expect((await readSpendSummary(dir))?.reservations).toEqual([]);
   });
 
-  it('tops up once every sixteen billed calls, ahead of the call that needs it, counting vouchers once', async () => {
+  it('keeps the fee held while the top-up that pays it is on its way', async () => {
+    const router = new FakeRouter();
+    let settle = () => {};
+    router.hold = new Promise<void>((resolve) => (settle = resolve));
+    const armed = new Promise<void>((resolve) => (router.onDelayArmed = resolve));
+    const p = payer(router, { policy_: { sessionBudgetAtomic: FLOOR } });
+    const running = routeOnce(p, router);
+    await armed;
+    // The call's own room is still taken, so no other call can use it now.
+    const held = (await readSpendSummary(dir))?.reservations.map((r) => r.amountAtomic);
+    router.hold = null;
+    settle();
+    expect(held).toEqual([FLOOR.toString()]);
+    expect(unpaidWhy(await running)).toBeUndefined();
+    expect((await readSpendSummary(dir))?.committedAtomic).toBe(FLOOR.toString());
+    expect((await readSpendSummary(dir))?.reservations).toEqual([]);
+  });
+
+  it('tops up once every sixteen billed calls, ahead of the call that needs it, counting each fee once', async () => {
     const router = new FakeRouter();
     const p = payer(router, { policy_: { sessionBudgetAtomic: 2n * CHANNEL_DEPOSIT_ATOMIC } });
     const perDeposit = Number(CHANNEL_DEPOSIT_ATOMIC / LEGACY_ROUTING_QUOTE_ATOMIC);
@@ -414,7 +427,7 @@ describe('RoutingPayer', () => {
     expect(router.paidRequests() - paidBefore).toBe(1);
     expect(router.settledFees).toBe(perDeposit + 1);
     expect((await readSpendSummary(dir))?.committedAtomic).toBe(
-      (2n * CHANNEL_DEPOSIT_ATOMIC).toString(),
+      (BigInt(perDeposit + 1) * FLOOR).toString(),
     );
   });
 
@@ -475,39 +488,18 @@ describe('RoutingPayer', () => {
     expect(router.paidRequests()).toBe(paidBefore);
   });
 
-  it('pays the next fee from a deposit that used the whole day, counting it once', async () => {
+  it('counts each fee, not the deposit that pays it, and refuses the one over the day', async () => {
     const router = new FakeRouter();
-    const p = payer(router, { policy_: { sessionBudgetAtomic: CHANNEL_DEPOSIT_ATOMIC } });
-    expect((await routeOnce(p, router)).status).toBe('decided');
-    expect((await readSpendSummary(dir))?.committedAtomic).toBe(CHANNEL_DEPOSIT_ATOMIC.toString());
-    // The day's budget is spent, by the deposit itself: its fees still pay.
-    const next = await routeOnce(p, router);
-    expect(next).toMatchObject({ status: 'decided' });
-    expect(unpaidWhy(next)).toBeUndefined();
-    expect(router.settledFees).toBe(2);
-    expect(router.deposits).toBe(1);
-    expect((await readSpendSummary(dir))?.committedAtomic).toBe(CHANNEL_DEPOSIT_ATOMIC.toString());
-  });
-
-  it('refuses a second deposit the day has no room for, and skips the call', async () => {
-    const router = new FakeRouter();
-    const p = payer(router, { policy_: { sessionBudgetAtomic: CHANNEL_DEPOSIT_ATOMIC } });
-    for (let n = 0; n < Number(CHANNEL_DEPOSIT_ATOMIC / LEGACY_ROUTING_QUOTE_ATOMIC); n += 1) {
-      const paid = await routeOnce(p, router);
-      expect(paid.status).toBe('decided');
-      expect(unpaidWhy(paid)).toBeUndefined();
+    const p = payer(router, { policy_: { sessionBudgetAtomic: 2n * FLOOR } });
+    for (let n = 0; n < 2; n += 1) {
+      expect(unpaidWhy(await routeOnce(p, router))).toBeUndefined();
     }
-    // The background top-up the last call started is refused, and holds the
-    // next one off: the call that needs it gets that reason, sending nothing paid.
-    await p.idle();
-    expect(router.deposits).toBe(1);
     const paidBefore = router.paidRequests();
     expect(skippedWhy(await routeOnce(p, router), router)).toBe('budget_reached');
     expect(router.paidRequests()).toBe(paidBefore);
     expect(router.deposits).toBe(1);
-    // The deposit counted once; the fees paid from it did not count again.
     expect((await readSpendSummary(dir, { now: () => clock }))?.committedAtomic).toBe(
-      CHANNEL_DEPOSIT_ATOMIC.toString(),
+      (2n * FLOOR).toString(),
     );
   });
 
@@ -553,7 +545,7 @@ describe('RoutingPayer', () => {
       await p.idle();
       expect(router.paidAmounts).toEqual([600n]);
       expect(router.depositedOn).toEqual(['call']);
-      expect((await readSpendSummary(dir))?.committedAtomic).toBe('1000');
+      expect((await readSpendSummary(dir))?.committedAtomic).toBe('600');
     },
   );
 
@@ -648,7 +640,7 @@ describe('RoutingPayer', () => {
     expect(router.deposits).toBe(2);
     expect(router.paidAmounts).toEqual([600n, 60_000n]);
     const channel = [...router.channels.values()][0]!;
-    expect(channel.balance).toBe(50_000n + ROUTING_DEPOSIT_TARGET_ATOMIC);
+    expect(channel.balance).toBe(2n * CHANNEL_DEPOSIT_ATOMIC);
     // A quote exactly equal to the credit left is a voucher, with no deposit.
     const left = channel.balance - channel.charged;
     router.requirement.amount = left.toString();
@@ -663,7 +655,7 @@ describe('RoutingPayer', () => {
     const p = payer(router, { walletAtomic: 20_000n });
     expect(skippedWhy(await routeOnce(p, router), router)).toBe('wallet_low');
     expect(router.paidRequests()).toBe(0);
-    expect(await readSpendSummary(dir)).toBeNull();
+    expect(await readSpendSummary(dir)).toMatchObject({ committedAtomic: '0', reservations: [] });
     // The next call is still asked, and a cheaper answer still pays from it.
     router.requirement.amount = '600';
     expect(unpaidWhy(await routeOnce(p, router))).toBeUndefined();
@@ -755,24 +747,6 @@ describe('RoutingPayer', () => {
     expect(router.log).toEqual([]);
   });
 
-  it('tells the next route what the top-up deposited, apart from its own calls, once', async () => {
-    const router = new FakeRouter();
-    const p = payer(router);
-    const decideOn = async () => {
-      const route = p.routeFor(BASE);
-      await requestDecision(
-        'tool',
-        { query: 'q' },
-        { ctx: ctx(), baseUrl: BASE, fetchImpl: router.fetch, timeoutMs: 3_500, route },
-      );
-      return [route.deposited?.(), route.toppedUp?.()];
-    };
-    expect(await decideOn()).toEqual([0n, CHANNEL_DEPOSIT_ATOMIC]);
-    // The next call pays a voucher from that deposit: nothing new to say.
-    expect(await decideOn()).toEqual([0n, 0n]);
-    expect(router.deposits).toBe(1);
-  });
-
   it("never deposits on a routing call: the top-up's warm call carries it, then vouchers", async () => {
     const router = new FakeRouter();
     const p = payer(router);
@@ -807,9 +781,9 @@ describe('RoutingPayer', () => {
       balance: CHANNEL_DEPOSIT_ATOMIC.toString(),
       chargedCumulativeAmount: (2n * LEGACY_ROUTING_QUOTE_ATOMIC).toString(),
     });
-    // The deposit is an automatic payment in the spend ledger; the fees are not.
+    // The fees are the spend; the deposit is the user's own money set aside.
     expect(await readSpendSummary(dir, { now: () => clock })).toMatchObject({
-      committedAtomic: CHANNEL_DEPOSIT_ATOMIC.toString(),
+      committedAtomic: (2n * LEGACY_ROUTING_QUOTE_ATOMIC).toString(),
       reservations: [],
     });
   });
@@ -854,6 +828,49 @@ describe('RoutingPayer', () => {
     await again.prewarm();
     await again.topUpIfLow(BASE);
     expect(router.log).toHaveLength(before + 2);
+  });
+
+  it('puts no money back at a session start after a refund, until a fee is paid again', async () => {
+    const router = new FakeRouter();
+    const p = payer(router);
+    expect((await routeOnce(p, router)).status).toBe('decided');
+    await p.idle();
+    // What a refund leaves: the channel holds what was charged, and says so.
+    const [name] = await channelFiles();
+    const path = join(payerDir(dir, wallet.address), 'client', name!);
+    const record = JSON.parse(await readFile(path, 'utf8')) as Record<string, string>;
+    const charged = record.chargedCumulativeAmount!;
+    await writeFile(
+      path,
+      JSON.stringify({
+        balance: charged,
+        chargedCumulativeAmount: charged,
+        totalClaimed: charged,
+        refundedAt: charged,
+      }),
+    );
+    for (const channel of router.channels.values()) channel.balance = channel.charged;
+
+    const next = payer(router);
+    await next.prewarm();
+    const before = router.log.length;
+    await next.topUpIfLow(BASE);
+    await next.idle();
+    expect(router.log).toHaveLength(before);
+    expect(router.deposits).toBe(1);
+
+    // A paid call funds the channel again, and so does a later session start.
+    expect((await routeOnce(next, router)).status).toBe('decided');
+    await next.idle();
+    expect(router.deposits).toBe(2);
+    for (const channel of router.channels.values()) channel.charged = channel.balance;
+    const spent = JSON.parse(await readFile(path, 'utf8')) as Record<string, string>;
+    await writeFile(path, JSON.stringify({ ...spent, chargedCumulativeAmount: spent.balance }));
+    const later = payer(router);
+    await later.prewarm();
+    await later.topUpIfLow(BASE);
+    await later.idle();
+    expect(router.deposits).toBe(3);
   });
 
   it('makes no start top-up for a wallet that cannot sign, and sends nothing', async () => {
@@ -956,7 +973,7 @@ describe('RoutingPayer', () => {
     ]);
   });
 
-  it('says a top-up deposit that lands after its own budget, once it lands', async () => {
+  it('holds the claim of a top-up whose deposit outlives its budget, until it lands', async () => {
     const router = new FakeRouter();
     const p = payer(router, { now: () => Date.now() });
     await p.prewarm();
@@ -965,19 +982,17 @@ describe('RoutingPayer', () => {
     const held = delayArmed(router);
     const topping = p.topUpIfLow(BASE);
     await held;
-    // The budget ends with the deposit out: the top-up returns, nothing to say yet.
+    // The budget ends with the deposit out: the top-up returns.
     await vi.advanceTimersByTimeAsync(TOP_UP_TIMEOUT_MS);
     await topping;
-    expect(p.routeFor(BASE).toppedUp?.()).toBe(0n);
     // Its claim holds another process's top-up off until the deposit lands.
     const claim = () =>
       readRouterMemo(dir, 'topping-up', BASE, Date.now(), wallet.address.toLowerCase());
     expect(await claim()).not.toBeNull();
-    // It lands, and the next leg says it.
+    // It lands, and the claim is free.
     await vi.advanceTimersByTimeAsync(2_000);
     await p.idle();
     expect(router.deposits).toBe(1);
-    expect(p.routeFor(BASE).toppedUp?.()).toBe(CHANNEL_DEPOSIT_ATOMIC);
     expect(await claim()).toBeNull();
   });
 
@@ -1081,30 +1096,30 @@ describe('RoutingPayer', () => {
     expect(router.deposits).toBe(1);
   });
 
-  it.each<[string, PayerOpts, number]>([
-    ['a wallet too low stops at 2 minutes', { walletAtomic: 0n }, 120_000],
-    [
-      'a budget refusal goes on to 10 minutes',
-      { policy_: { sessionBudgetAtomic: FLOOR - 1n } },
-      600_000,
-    ],
-  ])('backs refused top-ups off 30 s, then 2 min, then: %s', async (_label, opts, third) => {
-    const router = new FakeRouter();
-    const p = payer(router, opts);
-    const topUps = () => router.log.filter((l) => l.endsWith(' warm unpaid')).length;
-    for (const [n, wait] of [30_000, 120_000, third].entries()) {
-      // The call that needs a deposit starts a top-up, which is refused.
+  it.each<[string, PayerOpts, string | undefined, number]>([
+    ['a wallet too low stops at 2 minutes', { walletAtomic: 0n }, undefined, 120_000],
+    ['a refused deposit goes on to 10 minutes', {}, 'invalid_signature', 600_000],
+  ])(
+    'backs refused top-ups off 30 s, then 2 min, then: %s',
+    async (_label, opts, refusal, third) => {
+      const router = new FakeRouter();
+      if (refusal !== undefined) router.depositError = refusal;
+      const p = payer(router, opts);
+      const topUps = () => router.log.filter((l) => l.endsWith(' warm unpaid')).length;
+      for (const [n, wait] of [30_000, 120_000, third].entries()) {
+        // The call that needs a deposit starts a top-up, which is refused.
+        await routeOnce(p, router);
+        expect(topUps()).toBe(n + 1);
+        // A moment before its backoff ends, the next call starts none.
+        clock += wait - 1;
+        await routeOnce(p, router);
+        expect(topUps()).toBe(n + 1);
+        clock += 1;
+      }
       await routeOnce(p, router);
-      expect(topUps()).toBe(n + 1);
-      // A moment before its backoff ends, the next call starts none.
-      clock += wait - 1;
-      await routeOnce(p, router);
-      expect(topUps()).toBe(n + 1);
-      clock += 1;
-    }
-    await routeOnce(p, router);
-    expect(topUps()).toBe(4);
-  });
+      expect(topUps()).toBe(4);
+    },
+  );
 
   it.each<[string, () => Promise<Response>]>([
     ['a rate limit', async () => new Response('{}', { status: 429 })],
@@ -1193,9 +1208,9 @@ describe('RoutingPayer', () => {
     expect(await readRouterMemo(dir, 'warm-absent', BASE, clock)).toMatchObject({
       until: clock + WARM_ABSENT_MS,
     });
-    // The refused deposit was released; the one on the call counts once.
+    // Only the fee counts, never a deposit.
     expect((await readSpendSummary(dir, { now: () => clock }))?.committedAtomic).toBe(
-      CHANNEL_DEPOSIT_ATOMIC.toString(),
+      FLOOR.toString(),
     );
     // Another process within the hour, on a new wallet, deposits on its call and sends no warm.
     const other = payer(router, {
@@ -1225,22 +1240,25 @@ describe('RoutingPayer', () => {
     expect(skippedWhy(await routeOnce(p, fresh), fresh)).toBe('limit_below_deposit');
     expect(fresh.paidRequests()).toBe(0);
     expect(fresh.deposits).toBe(0);
-    // Only the first deposit counted.
+    // Only the first fee counted.
     expect((await readSpendSummary(dir, { now: () => clock }))?.committedAtomic).toBe(
-      CHANNEL_DEPOSIT_ATOMIC.toString(),
+      FLOOR.toString(),
     );
   });
 
-  it('uses just the daily headroom for a top-up and spends that credit only once', async () => {
+  it('counts only the fees against the day, whatever the deposits', async () => {
     await noWarm();
     const router = new FakeRouter({ amount: '20000', legacy: true });
     const p = payer(router, { policy_: { sessionBudgetAtomic: 54_000n } });
     expect((await routeOnce(p, router)).status).toBe('decided');
-    // $0.03 remains in the channel. The next fee needs a top-up, and only
-    // $0.004 of the daily budget remains for the deposit.
+    // $0.03 remains in the channel, so the next fee needs a second deposit,
+    // larger than the $0.034 left of the day.
     router.requirement.amount = '31000';
     expect((await routeOnce(p, router)).status).toBe('decided');
-    expect([...router.channels.values()][0]).toMatchObject({ balance: 54_000n, charged: 51_000n });
+    expect([...router.channels.values()][0]).toMatchObject({
+      balance: 100_000n,
+      charged: 51_000n,
+    });
     router.requirement.amount = '3000';
     expect((await routeOnce(p, router)).status).toBe('decided');
     expect(skippedWhy(await routeOnce(p, router), router)).toBe('budget_reached');
@@ -1267,13 +1285,9 @@ describe('RoutingPayer', () => {
   it.each<[string, Partial<SpendPolicy>, bigint, string | undefined, bigint?]>([
     ['$0.10 daily budget', { sessionBudgetAtomic: 100_000n }, 500_000n, undefined],
     ['$0.10 per-call limit', { maxAutoSpendAtomic: 100_000n }, 500_000n, undefined],
-    ['daily budget below the hint', { sessionBudgetAtomic: 4_000n }, 500_000n, undefined, 4_000n],
-    [
-      'daily budget below the quote',
-      { sessionBudgetAtomic: FLOOR - 1n },
-      500_000n,
-      'budget_reached',
-    ],
+    // A deposit meets no limit: only the fee counts.
+    ['daily budget below a deposit', { sessionBudgetAtomic: 4_000n }, 500_000n, undefined],
+    ['a daily budget of 0', { sessionBudgetAtomic: 0n }, 500_000n, 'budget_reached'],
     ['a wallet with less than the voucher available after the reserve', {}, 12_999n, 'wallet_low'],
     ['a shrunken small-wallet deposit', {}, 15_000n, undefined, 5_000n],
     ['the exact voucher deficit above the reserve', {}, 13_000n, undefined, 3_000n],
@@ -1300,7 +1314,6 @@ describe('RoutingPayer', () => {
       },
       readBalance: async () => balance,
       readCredit: async () => 0n,
-      readSpent: async () => 0n,
     });
     expect(eligibility.canPayRouting).toMatchObject(
       why === undefined ? { status: 'ready' } : { status: 'blocked', reason: why },
@@ -1308,8 +1321,11 @@ describe('RoutingPayer', () => {
     const result = await routeOnce(payer(router, { policy_, walletAtomic: balance }), router);
     expect(unpaidWhy(result)).toBe(why);
     expect(router.deposits).toBe(why === undefined ? 1 : 0);
+    if (why === undefined) {
+      expect([...router.channels.values()][0]?.balance).toBe(deposit ?? CHANNEL_DEPOSIT_ATOMIC);
+    }
     expect((await readSpendSummary(dir, { now: () => clock }))?.committedAtomic ?? '0').toBe(
-      why === undefined ? (deposit ?? CHANNEL_DEPOSIT_ATOMIC).toString() : '0',
+      why === undefined ? FLOOR.toString() : '0',
     );
   });
 
@@ -1324,17 +1340,16 @@ describe('RoutingPayer', () => {
   // The server settles nothing on an answered 4xx or 5xx (tenjin#951), so
   // those give the deposit back; an answer that never came may hide a settled
   // deposit, so it stays counted.
-  it.each([
-    ['an answered 402 releases it', async () => new Response('{}', { status: 402 }), '0'],
-    ['an answered 500 releases it', async () => new Response('{}', { status: 500 }), '0'],
+  it.each<[string, () => Promise<Response>]>([
+    ['an answered 402', async () => new Response('{}', { status: 402 })],
+    ['an answered 500', async () => new Response('{}', { status: 500 })],
     [
-      'a lost answer keeps it counted',
-      async (): Promise<Response> => {
+      'a lost answer',
+      async () => {
         throw new TypeError('fetch failed');
       },
-      CHANNEL_DEPOSIT_ATOMIC.toString(),
     ],
-  ])('settles a sent deposit in the ledger: %s', async (_label, answer, committed) => {
+  ])('writes nothing for a top-up deposit after %s', async (_label, answer) => {
     const router = new FakeRouter();
     const fetchImpl = paidAnswer(router, answer);
     const p = payer(router, { fetchImpl });
@@ -1347,27 +1362,34 @@ describe('RoutingPayer', () => {
     // The top-up's deposit failed, and the call that waited on it says so.
     expect(skippedWhy(outcome, router)).toBe('payment_failed');
     expect(await readSpendSummary(dir, { now: () => clock })).toMatchObject({
-      committedAtomic: committed,
+      committedAtomic: '0',
       reservations: [],
     });
   });
 
-  it('counts a deposit from the moment it is sent, before any answer', async () => {
+  it('counts a fee from the moment it is sent, before any answer', async () => {
     const router = new FakeRouter();
     let seen: string | undefined;
-    const fetchImpl = paidAnswer(router, async () => {
+    let lose = false;
+    const lost = paidAnswer(router, async () => {
       seen = (await readSpendSummary(dir, { now: () => clock }))?.committedAtomic;
       throw new TypeError('fetch failed');
     });
+    const fetchImpl: typeof fetch = (input, init) =>
+      lose ? lost(input, init) : router.fetch(input, init);
     const p = payer(router, { fetchImpl });
-    const route = p.routeFor(BASE);
-    await requestDecision(
-      'tool',
-      { query: 'q' },
-      { ctx: ctx(), baseUrl: BASE, fetchImpl, timeoutMs: 3_500, route },
-    );
-    // A process killed at this point leaves the deposit counted.
-    expect(seen).toBe(CHANNEL_DEPOSIT_ATOMIC.toString());
+    const decide = () =>
+      requestDecision(
+        'tool',
+        { query: 'q' },
+        { ctx: ctx(), baseUrl: BASE, fetchImpl, timeoutMs: 3_500, route: p.routeFor(BASE) },
+      );
+    await decide();
+    await p.idle();
+    lose = true;
+    await decide();
+    // A process killed at this point leaves the fee counted.
+    expect(seen).toBe((2n * FLOOR).toString());
   });
 
   it('recovers through the SDK after a lost answer: a corrective 402, one retry, no second charge', async () => {
@@ -1707,7 +1729,7 @@ describe('RoutingPayer and the call budget', () => {
     const answer = call(200);
     await held;
     expect(router.warms).toBe(0);
-    expect((await readSpendSummary(dir))?.committedAtomic).toBe('50000');
+    expect((await readSpendSummary(dir))?.committedAtomic).toBe('31500');
     await vi.advanceTimersByTimeAsync(extendedBudget);
     expect(await answer).toEqual({
       status: 'skipped',
@@ -2119,5 +2141,126 @@ describe('RoutingPayer and the wallet verdict', () => {
     const offSeen: PayerObservation[] = [];
     await routeOnce(payer(off, { observe: (u) => offSeen.push(u) }), off);
     expect(offSeen).toEqual([]);
+  });
+});
+
+describe('a top-up of the routing balance is not spend', () => {
+  const ledger = async () => (await readSpendSummary(dir, { now: () => clock })) ?? null;
+
+  /** The session's first top-up, with the wallet already unlocked. */
+  async function startUp(p: RoutingPayer): Promise<void> {
+    await p.prewarm();
+    await p.topUpIfLow(BASE);
+    await p.idle();
+  }
+
+  it('changes no number in the ledger', async () => {
+    const router = new FakeRouter();
+    await startUp(payer(router));
+    expect(router.depositedOn).toEqual(['warm']);
+    expect(await ledger()).toBeNull();
+  });
+
+  it('is made with $0.01 left in the daily budget', async () => {
+    const router = new FakeRouter();
+    const policy = { ...TEST_POLICY, sessionBudgetAtomic: 1_000_000n };
+    const spend = payerDeps(router, dir, wallet, { now: () => clock }).authorizer(policy);
+    await spend.commit(undefined, 990_000n);
+    await startUp(payer(router, { policy_: { sessionBudgetAtomic: 1_000_000n } }));
+    expect([...router.channels.values()][0]?.balance).toBe(CHANNEL_DEPOSIT_ATOMIC);
+    expect((await ledger())?.committedAtomic).toBe('990000');
+  });
+
+  it.each<[string, Partial<SpendPolicy>]>([
+    ['a daily budget of 0', { sessionBudgetAtomic: 0n }],
+    ['a per-call limit of 0', { maxAutoSpendAtomic: 0n }],
+  ])('is not started under %s', async (_label, policy_) => {
+    const router = new FakeRouter();
+    await startUp(payer(router, { policy_ }));
+    expect(router.log).toEqual([]);
+  });
+
+  it('is $0.05 for a router that asks for a deposit of $1', async () => {
+    const router = new FakeRouter({ minDeposit: '1000000' });
+    await startUp(payer(router, { policy_: { maxAutoSpendAtomic: 1_000_000n } }));
+    expect([...router.channels.values()][0]?.balance).toBe(CHANNEL_DEPOSIT_ATOMIC);
+  });
+
+  it('grows to a $0.10 fee on batch, so a rollback of the router still pays', async () => {
+    const router = new FakeRouter({ amount: '100000', warmAmount: '3000' });
+    const p = payer(router);
+    expect((await routeOnce(p, router)).status).toBe('decided');
+    expect([...router.channels.values()][0]).toMatchObject({
+      balance: 100_000n,
+      charged: 100_000n,
+    });
+  });
+
+  it('starts the top-up of a run only after its services', async () => {
+    const router = new FakeRouter({ amount: '45000', warmAmount: '3000' });
+    const p = payer(router);
+    const route = p.routeFor(BASE, 45_000n, false, 5500n, { run: 'run-1' });
+    const send = () =>
+      route.send(`${BASE}/api/x402-router/route`, {
+        method: 'POST',
+        timeoutMs: 5000,
+        jsonBody: { schemaVersion: 1, operation: 'x', run: 'run-1' },
+        fetchImpl: router.fetch,
+      } as Parameters<typeof route.send>[1]);
+    expect((await send()).ok).toBe(true);
+    await p.idle();
+    router.requirement.amount = '3000';
+    await send();
+    await p.idle();
+    // The channel holds $0.002 now, and the run's services are not paid yet.
+    expect(router.depositedOn).toEqual(['call']);
+    expect(router.warms).toBe(0);
+    route.refill!();
+    await p.idle();
+    expect(router.depositedOn).toEqual(['call', 'warm']);
+  });
+});
+
+describe('a payment kind this client cannot make', () => {
+  it('is named as that, with nothing signed, sent or tried again', async () => {
+    const router = new FakeRouter({ amount: '50000' });
+    router.requirement.scheme = 'exact';
+    const signTypedData = vi.fn();
+    const p = payer(router, {
+      getSigner: async () => ({ ...testSigner(wallet), signTypedData }),
+    });
+    const outcome = await routeOnce(p, router);
+    expect(skippedWhy(outcome, router)).toBe('payment_unsupported');
+    expect(signTypedData).not.toHaveBeenCalled();
+    expect(router.paidRequests()).toBe(0);
+    expect((await readSpendSummary(dir, { now: () => clock }))?.committedAtomic ?? '0').toBe('0');
+  });
+
+  it('is named at once, also while a top-up is in flight', async () => {
+    const router = new FakeRouter();
+    router.delayMs = 1_500;
+    const p = payer(router, { now: () => Date.now() });
+    await p.prewarm();
+    const topping = p.topUpIfLow(BASE);
+    await delayArmed(router);
+    router.delayMs = 0;
+    router.requirement.scheme = 'exact';
+    const outcome = await requestDecision(
+      'tool',
+      { query: 'q' },
+      {
+        ctx: ctx(),
+        baseUrl: BASE,
+        fetchImpl: router.fetch,
+        timeoutMs: PAID_CALL_RESERVE_MS + 200,
+        route: p.routeFor(BASE),
+      },
+    );
+    expect(outcome).toMatchObject({
+      status: 'skipped',
+      why: 'payment_unsupported',
+      answered: true,
+    });
+    await topping;
   });
 });

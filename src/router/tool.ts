@@ -23,6 +23,7 @@ import {
   admitPlan,
   admitQuote,
   reopenShortQuote,
+  wasSpent,
   wasShortOfFunds,
   type PlanSlot,
 } from '../lib/spend-plan';
@@ -85,7 +86,7 @@ import {
   type PlanStop,
   type QuotedCall,
 } from './plan';
-import { depositSentence, shortOfFunds, unpaidSentence, type RouteFor } from './fee';
+import { shortOfFunds, unpaidSentence, type RouteFor } from './fee';
 import { termsNotice } from './terms-notice';
 import { agentFixOf } from './wallet-reasons';
 import { openLookupFooter, SILENT_FOOTER, type LookupFooter } from './progress';
@@ -303,10 +304,6 @@ export async function runRequestTool(
   args: RequestToolArgs,
   deps: RequestToolDeps,
 ): Promise<RequestToolResult> {
-  // A ROUTING DEPOSIT IS SAID WHERE THE AGENT READS IT: once, in the result of
-  // the call that took it, beside whatever that call answered. A hook leg says
-  // it in its `systemMessage` instead, and a background top-up's is the hook
-  // leg's alone (`toppedUp`), so the person is the one told.
   const routes: DecisionRoute[] = [];
   const { route } = deps;
   const call: RequestToolDeps = {
@@ -328,13 +325,7 @@ export async function runRequestTool(
         },
   );
   const terms = routes.length > 0 ? await termsNotice(deps.ctx.dataDir) : null;
-  const deposited = routes.reduce((sum, r) => sum + (r.deposited?.() ?? 0n), 0n);
-  const notices = [terms, deposited > 0n ? depositSentence(deposited) : null].filter(
-    (notice) => notice !== null,
-  );
-  return notices.length > 0
-    ? { ...result, summary: [result.summary, ...notices].join('\n') }
-    : result;
+  return terms !== null ? { ...result, summary: `${result.summary}\n${terms}` } : result;
 }
 
 export interface ApproveToolArgs {
@@ -507,7 +498,8 @@ function quoteFor(
   call: QuotedCall,
   slots: readonly PlanSlot[],
 ): { label?: string | undefined; provider: string; priceAtomic: bigint } {
-  const refused = slots.filter(wasShortOfFunds);
+  // A run stopped before it signed anything names its dearest payment, not its fee.
+  const refused = slots.filter((slot) => wasShortOfFunds(slot) && wasSpent(slot));
   const one = (refused.length > 0 ? refused : slots).reduce((dearest, slot) =>
     slot.amountAtomic > dearest.amountAtomic ? slot : dearest,
   );
