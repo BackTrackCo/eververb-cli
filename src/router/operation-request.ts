@@ -163,7 +163,6 @@ export async function requestRun(
     run: string;
     caps: { fee: bigint; service: bigint };
     offer?: string;
-    host?: string;
     choice?: string;
     count?: number;
   },

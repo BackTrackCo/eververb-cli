@@ -440,24 +440,6 @@ function operationWords(label: string, fee: bigint, expected: bigint, max: bigin
   };
 }
 
-/** The bare host of a URL the input holds, for page routing; none otherwise. */
-function hostOfInput(operation: Operation, input: Record<string, unknown>): string | undefined {
-  const properties = operation.input.properties;
-  if (properties === null || typeof properties !== 'object') return undefined;
-  for (const [name, schema] of Object.entries(properties as Record<string, { format?: unknown }>)) {
-    if (schema?.format !== 'uri' && schema?.format !== 'url') continue;
-    const value = input[name];
-    if (typeof value !== 'string') continue;
-    try {
-      const url = new URL(value);
-      if (url.protocol === 'https:' || url.protocol === 'http:') return url.hostname;
-    } catch {
-      // Not a URL: nothing to route by.
-    }
-  }
-  return undefined;
-}
-
 /**
  * ONE RUN OF AN OPERATION. `approved` are the slots of a quote a person said yes to:
  * the fee's, then the provider's. Without them the plan is admitted here.
@@ -581,7 +563,6 @@ export async function runOperation(
   // one re-send after a lost answer, one attempt on a person's yes after a lost
   // service reply, and a paid job's resume.
   const run = randomUUID();
-  const host = hostOfInput(operation, call.input);
   const route = deps.route?.(settings.baseUrl, caps.fee, feeSlot.approved, caps.service);
   const asked = await requestRunOnce(
     {
@@ -589,7 +570,6 @@ export async function runOperation(
       run,
       caps,
       ...(call.offer !== undefined ? { offer: call.offer } : {}),
-      ...(host !== undefined ? { host } : {}),
       ...(call.choice !== undefined ? { choice: call.choice } : {}),
     },
     { ...decisionDeps, ...(route !== undefined ? { route } : {}) },

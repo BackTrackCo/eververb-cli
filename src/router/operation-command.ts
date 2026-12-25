@@ -15,24 +15,36 @@ import { runRequestTool, type RequestToolDeps, type RequestToolResult } from './
  * (no `approve`): a run over the limits is refused with nothing paid, and
  * says what it would cost. The input stays on this machine.
  *
- * Exit codes follow the CLI's: 0 fulfilled; 2 an input the operation does not
- * take; 3 refused (over the limits, or not routed); 4 a failure after money
- * may have moved; 1 any other failure.
+ * Exit codes follow the CLI's: 0 a fulfilled run or a read; 2 an input the
+ * operation does not take; 3 refused (over the limits, or not routed); 4 a
+ * failure or no result after money may have moved, a job still running
+ * included; 1 any other failure. `--job <id>` collects a running job.
  */
 
 export interface RequestCommandArgs {
-  operation: string;
+  operation?: string;
+  /** A job an earlier run left running: polled, nothing paid. */
+  job?: string;
   /** The input as JSON text; absent reads the operation. */
   input?: string;
   choice?: string;
 }
 
 /** The exit-code class of a result that is not fulfilled. */
-function failureOf(result: RequestToolResult): CliError {
+function failureOf(result: RequestToolResult, collecting = false): CliError {
   const status = String(result.envelope['status'] ?? 'failed');
   const message = result.summary;
   const details = result.envelope;
   if (status === 'needs_input') return new CliError('USAGE', message, { details });
+  if (status === 'running' || status === 'partial') {
+    const job = result.envelope['job'];
+    return new CliError('PAYMENT_FAILED', message, {
+      details,
+      ...(typeof job === 'string'
+        ? { fix: `Run \`eververb request --job ${job}\` for its result; nothing more is paid.` }
+        : {}),
+    });
+  }
   if (status === 'needs_approval') return new CliError('POLICY_REFUSED', message, { details });
   // A routing payment that went out with no answer is money that moved.
   if (status === 'native' && result.envelope['routingPaymentSent'] !== true)
@@ -42,7 +54,9 @@ function failureOf(result: RequestToolResult): CliError {
   const receipt = result.envelope['receipt'] as
     | { service?: ServicePayment; services?: ServicePayment[]; routingFee?: { paid?: boolean } }
     | undefined;
+  // A job exists only past a payment, so one that ended badly is past one too.
   const moved =
+    collecting ||
     result.envelope['possiblyPaid'] === true ||
     result.envelope['routingPaymentSent'] === true ||
     receipt?.routingFee?.paid === true ||
@@ -56,6 +70,12 @@ export async function runRequestCommand(
   args: RequestCommandArgs,
   seams: Partial<RequestToolDeps> = {},
 ): Promise<CommandResult> {
+  const forms = args.job !== undefined ? [args.operation, args.input, args.choice] : [];
+  if (
+    (args.job === undefined && args.operation === undefined) ||
+    forms.some((v) => v !== undefined)
+  )
+    throw new CliError('USAGE', 'Name an --operation, or a --job alone.');
   let input: Record<string, unknown> | undefined;
   if (args.input !== undefined) {
     try {
@@ -82,11 +102,13 @@ export async function runRequestCommand(
   });
   try {
     const result = await runRequestTool(
-      {
-        operation: args.operation,
-        ...(input !== undefined ? { input } : {}),
-        ...(args.choice !== undefined ? { choice: args.choice } : {}),
-      },
+      args.job !== undefined
+        ? { job: args.job }
+        : {
+            operation: args.operation!,
+            ...(input !== undefined ? { input } : {}),
+            ...(args.choice !== undefined ? { choice: args.choice } : {}),
+          },
       {
         ctx,
         provider,
@@ -98,9 +120,11 @@ export async function runRequestCommand(
     );
     if (
       result.isError ||
-      ['needs_input', 'needs_approval', 'native'].includes(String(result.envelope['status']))
+      ['needs_input', 'needs_approval', 'native', 'running', 'partial'].includes(
+        String(result.envelope['status']),
+      )
     ) {
-      throw failureOf(result);
+      throw failureOf(result, args.job !== undefined);
     }
     return { data: result.envelope, humanLines: [result.summary] };
   } finally {

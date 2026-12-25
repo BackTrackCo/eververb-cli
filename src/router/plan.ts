@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { toMoney } from '../lib/money';
-import { policyFix } from '../lib/spend-gate';
 import type { PlanAdmission, PlannedPayment } from '../lib/spend-plan';
 import { createQuote, type Quote } from '../lib/spend-quotes';
 import { resolveWalletProvider, type WalletProvider } from '../lib/wallet';

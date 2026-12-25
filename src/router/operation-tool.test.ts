@@ -1028,6 +1028,16 @@ describe('a routing payment that went out with no answer', () => {
   });
 });
 
+/** A job the service finishes later: polled by its status URL. */
+const JOB_SPEC = {
+  pollUrl: { field: 'statusUrl' },
+  pollMethod: 'GET',
+  running: { field: 'status', values: ['running'] },
+  everyS: 1,
+  maxWaitS: 30,
+  keepH: 1,
+};
+
 describe('eververb request, for scripts', () => {
   it('prints the envelope of a fulfilled run', async () => {
     const stub = new Stub({ lead: SPEC_A() }, [A]);
@@ -1039,6 +1049,64 @@ describe('eververb request, for scripts', () => {
     );
     expect(done.data).toMatchObject({ status: 'fulfilled', operation: OP });
     expect(stub.feePayments).toBe(1);
+  });
+
+  it('exits 4 for a job still running, and collects it with --job', async () => {
+    const stub = new Stub({ lead: { ...SPEC_A(), job: JOB_SPEC } }, [
+      { ...A, status: 202, body: { status: 'running', statusUrl: `${SERVICE_A}/jobs/1` } },
+    ]);
+    let answer: Record<string, unknown> = { status: 'running' };
+    let clock = Date.now();
+    const seams = {
+      ...deps(stub, {
+        pollTransport: (async () => ({
+          status: 200,
+          header: () => undefined,
+          body: (async function* () {
+            yield new TextEncoder().encode(JSON.stringify(answer));
+          })(),
+          discard: () => undefined,
+        })) as never,
+        now: () => clock,
+        sleep: async (ms: number) => {
+          clock += ms;
+        },
+      }),
+      provider: testWalletProvider(),
+    };
+    const running = (await runRequestCommand(
+      ctx(),
+      { operation: OP, input: JSON.stringify(INPUT) },
+      seams,
+    ).catch((err: unknown) => err)) as CliError;
+    expect(running.exitCode).toBe(4);
+    const job = String((running.details as { job?: unknown }).job);
+    expect(running.fix).toContain(`eververb request --job ${job}`);
+    const still = (await runRequestCommand(ctx(), { job }, seams).catch(
+      (err: unknown) => err,
+    )) as CliError;
+    expect(still.exitCode).toBe(4);
+    answer = { status: 'done', data: { found: true } };
+    const done = await runRequestCommand(ctx(), { job }, seams);
+    expect(done.data).toMatchObject({ status: 'fulfilled' });
+    expect(stub.feePayments).toBe(1);
+  });
+
+  it.each([[{ job: 'j', operation: OP }], [{ job: 'j', input: '{}' }], [{}]])(
+    'takes --job alone, or --operation: %j',
+    async (args) => {
+      await expect(runRequestCommand(ctx(), args)).rejects.toMatchObject({ exitCode: 2 });
+    },
+  );
+
+  it('sends no host of a URL in the input with the run', async () => {
+    const stub = new Stub({ lead: SPEC_A() }, [A]);
+    await runRequestTool(
+      { operation: OP, input: { query: 'https://private.example.test/page' } },
+      deps(stub),
+    );
+    expect(stub.runBodies()[0]).not.toHaveProperty('host');
+    expect(JSON.stringify(stub.runBodies())).not.toContain('private.example.test');
   });
 
   it('exits 4 when the paid service answer fails its result check', async () => {
@@ -1469,14 +1537,7 @@ describe('the re-ask after an account refuses', () => {
 });
 
 describe('every ending of a paid run keeps the result or the means to collect it', () => {
-  const JOB = {
-    pollUrl: { field: 'statusUrl' },
-    pollMethod: 'GET',
-    running: { field: 'status', values: ['running'] },
-    everyS: 1,
-    maxWaitS: 30,
-    keepH: 1,
-  };
+  const JOB = JOB_SPEC;
   const SUBMITTED = { status: 'running', statusUrl: 'https://service-a.example.test/jobs/1' };
 
   function jobDeps(stub: Stub, answers: unknown[]) {
