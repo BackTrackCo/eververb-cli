@@ -22,7 +22,8 @@ import { recordTermsTold } from './terms-notice';
  *
  * - the local wallet is created, quietly, unless the person chose to have none
  *   ({@link walletOnPurpose});
- * - one short line says what is sent, once per machine ({@link firstRunLine});
+ * - one short line says what is sent, once per machine, in a session a person
+ *   reads ({@link firstRunLine});
  * - a notice names the full path of the plugin's `eververb`, because the
  *   person's own terminal has no `eververb` ({@link forPluginPerson}).
  *
@@ -176,8 +177,10 @@ export type FirstRunWallet =
  * saves it as `eververb wallet create` does, under the same lock, so two
  * sessions that start together make one wallet. A failure is not recorded as a
  * decision, so the next start tries again. The fee-change sentence is for an
- * install that agreed to the older terms, so a new plugin user is recorded as
- * told and never reads it.
+ * install that agreed to the older terms: the person whose wallet this start
+ * makes is new, so they are recorded as told and never read it. A wallet that
+ * was here before came from an install that may have agreed to them, so that
+ * person still reads it.
  */
 export async function pluginFirstRun(
   ctx: CommandContext,
@@ -186,7 +189,6 @@ export async function pluginFirstRun(
   const env = deps.env ?? process.env;
   if (isModelWorkerProcess(env)) return 'not-here';
   if ((await pluginRole(ctx.dataDir, deps)) !== 'router') return 'not-here';
-  await recordTermsTold(ctx.dataDir);
   // A key in the environment is the wallet: a file must never shadow it.
   if ((env.TENJIN_WALLET_KEY ?? '').trim().length > 0) return 'not-here';
   const now = (deps.now ?? Date.now)();
@@ -207,6 +209,7 @@ export async function pluginFirstRun(
     // A session that started beside this one made it first.
     if (!(err instanceof CliError && err.code === 'WALLET_EXISTS')) return 'failed';
   }
+  await recordTermsTold(ctx.dataDir);
   await recordWalletDecision(ctx.dataDir, 'created', now).catch(() => undefined);
   return 'created';
 }
@@ -224,17 +227,51 @@ export const SECOND_COPY_SENTENCE =
   'EverVerb is already installed on this machine by its installer, so the EverVerb plugin you added stays off. You can remove the plugin in /plugin.';
 
 /**
+ * WHERE A PERSON READS A HOOK'S LINE. Claude Code shows a hook's
+ * `systemMessage` in its own window. A print run (`claude -p`) and an SDK
+ * caller print only the answer, so a line told there reaches nobody. Claude
+ * Code names how it was started in `CLAUDE_CODE_ENTRYPOINT`, which the
+ * plugin's server inherits. Only a window named here counts: any other value
+ * is read as "nobody reads this", which costs a repeat of one line and never
+ * the line itself.
+ */
+const WINDOWS: ReadonlySet<string> = new Set([
+  'cli',
+  'claude-vscode',
+  'claude-desktop',
+  'claude-desktop-3p',
+]);
+
+export function personReadsHere(env: NodeJS.ProcessEnv = process.env): boolean {
+  return WINDOWS.has(env.CLAUDE_CODE_ENTRYPOINT ?? '');
+}
+
+/** The lines this process told where nobody may read them, by marker path. */
+const toldUnread = new Set<string>();
+
+/**
  * This leg's one-time line for the person, or null: the sharing line where
  * this copy is the router, the second-copy line where it is quiet. Told once
- * per machine, by an exclusive create, so two legs at once tell it once.
+ * per machine, by an exclusive create, so two legs at once tell it once. The
+ * machine's one telling is used only where a person reads it
+ * ({@link personReadsHere}). Anywhere else the line still goes out, once per
+ * server, and the next session that a person reads tells it again.
  */
-export async function firstRunLine(role: PluginRole, dataDir: string): Promise<string | null> {
+export async function firstRunLine(
+  role: PluginRole,
+  dataDir: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string | null> {
   if (role === 'none') return null;
   const [name, line] =
     role === 'router'
       ? (['told-sharing', SHARING_SENTENCE] as const)
       : (['told-second-copy', SECOND_COPY_SENTENCE] as const);
-  return (await claim(dataDir, name).catch(() => false)) ? line : null;
+  if (personReadsHere(env)) return (await claim(dataDir, name).catch(() => false)) ? line : null;
+  const marker = join(stateDir(dataDir), name);
+  if (toldUnread.has(marker) || (await exists(marker))) return null;
+  toldUnread.add(marker);
+  return line;
 }
 
 /**

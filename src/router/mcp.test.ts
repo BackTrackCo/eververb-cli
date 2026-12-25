@@ -735,13 +735,18 @@ describe('the hook tool', () => {
         }),
       ) as unknown as typeof fetch & ReturnType<typeof vi.fn>;
 
-    async function pluginServer(session: string, fetchImpl: typeof fetch) {
+    /** `entry` is how Claude Code was started: a terminal window unless a test says otherwise. */
+    async function pluginServer(session: string, fetchImpl: typeof fetch, entry = 'cli') {
       const { homeDir, transcript } = await home(session);
       const server = buildRouterMcpServer({
         dataDir: dir,
         homeDir,
         // A home whose default data dir is not `dir`: only the record marks a script install.
-        inside: { moduleDir: placePluginCopy(join(dir, 'cache', 'eververb')), home: homeDir },
+        inside: {
+          moduleDir: placePluginCopy(join(dir, 'cache', 'eververb')),
+          home: homeDir,
+          env: { CLAUDE_CODE_ENTRYPOINT: entry },
+        },
         handlerDeps: { cwd: dir, signer: await testWalletProvider().getSigner() },
         hookDeps: {
           baseUrl: 'https://router.test',
@@ -790,6 +795,25 @@ describe('the hook tool', () => {
         expect(fetchImpl).toHaveBeenCalledTimes(2);
       } finally {
         await close();
+      }
+    });
+
+    it('says what it sends again in a window, after a print run that nobody read', async () => {
+      // Caught: `claude -p` as the first session routes the prompt, prints only
+      // the answer, and uses up the machine's one line about what is sent.
+      const fetchImpl = native();
+      const printRun = await pluginServer('print-run', fetchImpl, 'sdk-cli');
+      try {
+        expect(await printRun.prompt()).toContain(SHARING_SENTENCE);
+      } finally {
+        await printRun.close();
+      }
+      const terminal = await pluginServer('terminal', fetchImpl);
+      try {
+        expect(await terminal.prompt()).toContain(SHARING_SENTENCE);
+        expect(await terminal.prompt()).not.toContain(SHARING_SENTENCE);
+      } finally {
+        await terminal.close();
       }
     });
 

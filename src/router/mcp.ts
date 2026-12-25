@@ -808,7 +808,7 @@ export function buildRouterMcpServer(opts: RouterMcpOptions = {}): McpServer {
         // one prompt. It says so once, and every leg after answers nothing.
         const role = await pluginRole(ctx.dataDir, opts.inside).catch((): PluginRole => 'none');
         if (role === 'quiet') {
-          const line = await firstRunLine(role, ctx.dataDir);
+          const line = await firstRunLine(role, ctx.dataDir, opts.inside?.env);
           const said = withPersonLine(null, line);
           return { content: [{ type: 'text', text: said === null ? '' : JSON.stringify(said) }] };
         }
@@ -858,7 +858,7 @@ async function asPluginAnswer(
       dataDir: ctx.dataDir,
     });
     if (!enabled.value) return answer;
-    return withPersonLine(answer, await firstRunLine('router', ctx.dataDir));
+    return withPersonLine(answer, await firstRunLine('router', ctx.dataDir, opts.inside?.env));
   } catch {
     return answer;
   }

@@ -194,23 +194,51 @@ describe('pluginFirstRun', () => {
     );
     expect(await termsNotice(dataDir)).toBeNull();
   });
+
+  it('leaves that sentence for a person whose wallet was here before the plugin', async () => {
+    // Caught: an older install that agreed to the earlier terms adds the
+    // plugin and is never told that the terms changed.
+    writeFileSync(walletPath(dataDir), '{}');
+    await pluginFirstRun(
+      ctx(),
+      deps(async () => undefined),
+    );
+    expect(await termsNotice(dataDir)).not.toBeNull();
+  });
 });
 
 describe('firstRunLine', () => {
+  const terminal = { CLAUDE_CODE_ENTRYPOINT: 'cli' };
+  const printRun = { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' };
+
   it('gives the sharing line once per machine where the plugin is the router', async () => {
     const both = await Promise.all([
-      firstRunLine('router', dataDir),
-      firstRunLine('router', dataDir),
+      firstRunLine('router', dataDir, terminal),
+      firstRunLine('router', dataDir, terminal),
     ]);
     // Two legs at once: one tells it.
     expect(both.filter((line) => line !== null)).toEqual([SHARING_SENTENCE]);
-    expect(await firstRunLine('router', dataDir)).toBeNull();
+    expect(await firstRunLine('router', dataDir, terminal)).toBeNull();
   });
 
   it('gives a quiet copy its own line once, and a script install none', async () => {
-    expect(await firstRunLine('quiet', dataDir)).toBe(SECOND_COPY_SENTENCE);
-    expect(await firstRunLine('quiet', dataDir)).toBeNull();
-    expect(await firstRunLine('none', dataDir)).toBeNull();
+    expect(await firstRunLine('quiet', dataDir, terminal)).toBe(SECOND_COPY_SENTENCE);
+    expect(await firstRunLine('quiet', dataDir, terminal)).toBeNull();
+    expect(await firstRunLine('none', dataDir, terminal)).toBeNull();
+  });
+
+  it('keeps the one telling for a session that a person reads', async () => {
+    // Caught: `claude -p` is the first session after the plugin is added. It
+    // prints only the answer, so a line that is used up there reaches nobody.
+    expect(await firstRunLine('router', dataDir, printRun)).toBe(SHARING_SENTENCE);
+    // One server says it once, not on every prompt.
+    expect(await firstRunLine('router', dataDir, printRun)).toBeNull();
+    // A start mode this build does not know is read the same way.
+    expect(await firstRunLine('quiet', dataDir, {})).toBe(SECOND_COPY_SENTENCE);
+    expect(await firstRunLine('router', dataDir, terminal)).toBe(SHARING_SENTENCE);
+    expect(await firstRunLine('quiet', dataDir, terminal)).toBe(SECOND_COPY_SENTENCE);
+    // Told to a person: a later print run stays silent.
+    expect(await firstRunLine('router', dataDir, printRun)).toBeNull();
   });
 });
 

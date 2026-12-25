@@ -199,7 +199,7 @@ The build also writes a self-contained plugin at `dist-plugin/eververb`, for a C
 
 - Its server and hooks run `node` from PATH. With no Node, or an older one, the plugin says so in one line and does nothing else.
 - It creates the local wallet the first time its server starts, without a question, unless a wallet exists or you chose to have none (`eververb install --no-wallet`, or a "no" to the install question). Spend limits start at their defaults.
-- It shows one line about what it sends, once per machine. The Terms and the Privacy Policy are on the plugin's listing and in its README.
+- It shows one line about what it sends, once per machine, in a Claude Code window. A print run (`claude -p`) shows no hook lines, so it does not use up that one time. The Terms and the Privacy Policy are on the plugin's listing and in its README.
 - Claude Code updates and removes it (`/plugin`). `eververb update`, `eververb install` and `eververb uninstall` refuse from that copy and say so. It never starts the background updater.
 - Where the installer has already set up Claude Code, the installer's EverVerb stays the router. The plugin copy routes nothing, creates no wallet, and says once that it stays off.
 - Your assistant's Bash tool finds `eververb` in the plugin's `bin/`. Your own terminal does not, so a line you read names that file by its full path.
