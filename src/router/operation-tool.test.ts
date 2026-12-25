@@ -2164,6 +2164,7 @@ describe('an operation run whose routing fee is an `exact` payment', () => {
       signed += 1;
       listed.push(await readPaidRecords(dir));
       if (lose) throw new TypeError('fetch failed');
+      if (fake.settlementPending !== null) return fake.fetch(input, init);
       const answer = await inner(input, init);
       const headers = new Headers(answer.headers);
       headers.set(
@@ -2182,7 +2183,7 @@ describe('an operation run whose routing fee is an `exact` payment', () => {
       route: (...args: Parameters<NonNullable<RequestToolDeps['route']>>) =>
         payer.routeFor(...args),
     };
-    return { stub, payer, d, listed, signed: () => signed };
+    return { fake, stub, payer, d, listed, signed: () => signed };
   }
 
   it('pays the fee of a set once, listed before it is sent', async () => {
@@ -2233,6 +2234,32 @@ describe('an operation run whose routing fee is an `exact` payment', () => {
     expect(signed()).toBe(1);
     expect((await readSpendSummary(dir))?.committedAtomic).toBe('55000');
   });
+
+  it.each(['landed', 'in_flight'] as const)(
+    'pays one fee per run when the receipt is late (%s)',
+    async (when) => {
+      const { fake, stub, payer, d, signed } = exactRun();
+      fake.settlementPending = when;
+      const run = () => runRequestTool({ operation: OP, input: INPUT }, d);
+      const first = await run();
+      await payer.idle();
+      expect(first.envelope).toMatchObject({ status: 'native', routingPaymentSent: true });
+      expect(first.envelope.reason).toBe(
+        'A routing payment went out, and no answer confirmed it before this call ended. No service was paid. "eververb payments" shows it.',
+      );
+      // The one re-send of the run signs and sends nothing.
+      expect(signed()).toBe(1);
+      expect((await readSpendSummary(dir))?.committedAtomic).toBe('50000');
+      expect(await readPaidRecords(dir)).toMatchObject([{ settlement: 'unknown' }]);
+      // Another call is a new run, with its own fee.
+      await run();
+      await payer.idle();
+      expect(signed()).toBe(2);
+      expect(new Set(fake.nonces).size).toBe(2);
+      expect((await readSpendSummary(dir))?.committedAtomic).toBe('100000');
+      expect(stub.totalSignatures()).toBe(0);
+    },
+  );
 
   it('says a payment went out, and where it is listed, when no answer confirms it', async () => {
     const { stub, payer, d, signed } = exactRun(true);
