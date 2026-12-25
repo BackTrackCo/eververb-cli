@@ -36,6 +36,7 @@ import { NEW_SESSION_STEP, projectInstallHere } from './install';
 import { routerSettings, type RouterSettings } from './settings';
 import { MARKETPLACE_NAME, MCP_SERVER_NAME, PLUGIN_ID, PLUGIN_SERVER, REQUEST_TOOL } from './names';
 import { LAUNCHER_MARKER, PLUGIN_DIR, RUNTIME_MISSING_FIX } from './plugin-files';
+import { pluginRootHere, scriptInstallPresent } from './plugin-inside';
 import { folderState, readPluginListing, type PluginScope } from './plugin-registration';
 import { probeRouter, type RouterCheck } from './reachability';
 import {
@@ -78,6 +79,8 @@ export interface RouterDoctorDeps {
   fetchImpl?: typeof fetch;
   /** Node's own version, for the floor check. */
   nodeVersion?: string;
+  /** The folder this bundle runs from; tests pass a plugin copy's `dist`. */
+  moduleDir?: string;
   /** This user's running routers and Claude Code processes; tests inject them. */
   listProcesses?: ListProcesses;
   /** This user's running `eververb mcp` processes alone (the older seam); tests inject them. */
@@ -226,19 +229,31 @@ export async function runRouterDoctor(
 
   const checks: RouterCheck[] = [nodeCheck(deps.nodeVersion ?? process.version)];
   checks.push(claudeCodeCheck(claude));
-  const plugin = await pluginCheck(claude, {
-    scope,
-    env,
-    home,
-    cwd,
-    dataDir: ctx.dataDir,
-    installed,
-    snapshot,
-    live,
-    layout,
-  });
-  checks.push(plugin.check);
-  if (plugin.registered && runtime) {
+  // THE PLUGIN'S OWN COPY has no registration of EverVerb's to check and no
+  // runtime: Claude Code installed the folder this runs from. Its rows say
+  // that, and whether a session here runs its router.
+  const insideRoot = pluginRootHere(deps.moduleDir);
+  if (insideRoot !== null) {
+    checks.push(
+      ...insideChecks(insideRoot, home, await scriptInstallPresent(ctx.dataDir, home), live, cwd),
+    );
+  }
+  const plugin =
+    insideRoot !== null
+      ? null
+      : await pluginCheck(claude, {
+          scope,
+          env,
+          home,
+          cwd,
+          dataDir: ctx.dataDir,
+          installed,
+          snapshot,
+          live,
+          layout,
+        });
+  if (plugin !== null) checks.push(plugin.check);
+  if (plugin !== null && plugin.registered && runtime) {
     const onPath =
       state !== null ? await (deps.pathEverVerb ?? (() => findPathEverVerb(env)))() : null;
     checks.push(
@@ -247,7 +262,7 @@ export async function runRouterDoctor(
     const old = pathEverVerbCheck(onPath, home);
     if (old !== null) checks.push(old);
   }
-  if (plugin.registered && claude.binary !== null) {
+  if (plugin !== null && plugin.registered && claude.binary !== null) {
     const serving = live.find(
       (o) =>
         o.harness === 'claude' &&
@@ -337,9 +352,59 @@ export async function runRouterDoctor(
   }
   // Information only, above the summary: how the last background update ended.
   const lines = doctorLines(checks);
-  const auto = state !== null ? autoUpdateLine(root) : null;
+  const auto = state !== null && insideRoot === null ? autoUpdateLine(root) : null;
   if (auto !== null) lines.splice(lines.length - 1, 0, auto);
   return { data, humanLines: lines };
+}
+
+/**
+ * THE PLUGIN'S OWN COPY, in place of the registration, runtime and server
+ * rows: where it is, whether the install script's EverVerb is the router here
+ * instead, and whether a Claude Code session in this directory runs it.
+ */
+function insideChecks(
+  root: string,
+  home: string,
+  scriptInstall: boolean,
+  live: RouterObservation[],
+  cwd: string,
+): RouterCheck[] {
+  const where = `the Claude Code plugin's own copy, ${pkg.version}, at ${tilde(root, home)}`;
+  if (scriptInstall) {
+    return [
+      {
+        name: 'plugin',
+        status: 'warn',
+        required: false,
+        detail: `${where}. EverVerb is also installed by its installer, which is this machine's router, so this copy stays off`,
+        fix: 'Keep one. To drop this copy, remove the EverVerb plugin in /plugin.',
+      },
+    ];
+  }
+  const serving = live.find(
+    (o) =>
+      o.harness === 'claude' &&
+      o.launchedByPlugin &&
+      o.cliVersion === pkg.version &&
+      resolve(o.cwd) === resolve(cwd),
+  );
+  return [
+    { name: 'plugin', status: 'ok', required: true, detail: where },
+    serving !== undefined
+      ? {
+          name: 'router server',
+          status: 'ok',
+          required: true,
+          detail: `${PLUGIN_SERVER} is serving a Claude Code session in this directory (pid ${serving.pid})`,
+        }
+      : {
+          name: 'router server',
+          status: 'warn',
+          required: false,
+          detail: `no Claude Code session in this directory is running ${PLUGIN_SERVER}`,
+          fix: `Start a new Claude Code session here, or run /reload-plugins. If it still warns, run \`node --version\` in that session: the plugin needs Node ${NODE_FLOOR} or newer on Claude Code's PATH.`,
+        },
+  ];
 }
 
 /** The routing-fee row when there is no host to check it against. */

@@ -1,8 +1,10 @@
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { configPath, isDefaultDataDir, runtimeDir } from './paths';
+import { isPluginCopy } from './plugin-copy';
 import { nodeBinPath, readRuntimeState, versionEntry } from './runtime-layout';
 
 /**
@@ -21,6 +23,11 @@ import { nodeBinPath, readRuntimeState, versionEntry } from './runtime-layout';
  * it as the server starts; its routing legs are `mcp_tool` calls into that
  * server, so the switch moves nothing the session is using, and the launcher
  * it rewrites starts the next session's server.
+ *
+ * NEVER FROM THE COPY INSIDE THE CLAUDE CODE PLUGIN. Claude Code updates that
+ * copy with the plugin, and a runtime an earlier script install left behind is
+ * not this build's to move: its `update --background` would re-point a
+ * registration this session does not run from.
  *
  * `node:*`, the paths and the runtime layout only: the `alive` leg and
  * `eververb mcp` load this, and neither may pay for zod, the config schema or
@@ -63,9 +70,12 @@ export function maybeAutoUpdate(o: {
   home?: string;
   now?: () => number;
   spawnImpl?: Spawn;
+  /** The running bundle's folder; tests pass a plugin copy's. */
+  moduleDir?: string;
 }): void {
   try {
     const { env } = o;
+    if (isPluginCopy(o.moduleDir ?? dirname(fileURLToPath(import.meta.url)))) return;
     // The same two doors the update nudge has (lib/update-check).
     if (env.CI !== undefined && env.CI.length > 0) return;
     if (env.TENJIN_NO_UPDATE_CHECK === '1') return;

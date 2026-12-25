@@ -30,6 +30,9 @@ import type { SpendAuthorization, SpendAuthorizer } from '../lib/wallet';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { FakeRouter, payerDeps } from './fee-test-utils';
 import { hookToolInput } from './hook-tool';
+import { HOSTS_FILE } from './hosts';
+import { placePluginCopy } from '../lib/plugin-copy-test-utils';
+import { SECOND_COPY_SENTENCE, SHARING_SENTENCE } from './plugin-inside';
 import type { OfferSpec } from './decision';
 import {
   buildRouterMcpServer,
@@ -41,6 +44,7 @@ import {
   promptsBeforeApprove,
   REQUIRES_USER_INTERACTION_KEY,
   waitsForJobs,
+  type RouterMcpOptions,
 } from './mcp';
 import { RoutingPayer } from './routing-payer';
 import { storeSpecs } from './specs';
@@ -710,6 +714,123 @@ describe('the hook tool', () => {
       await client.close();
       await server.close();
     }
+  });
+
+  describe("in the Claude Code plugin's own copy", () => {
+    /** A router that says the model's own tools will do: the leg has nothing of its own to say. */
+    const native = () =>
+      vi.fn(async () =>
+        Response.json({
+          schemaVersion: 1,
+          routerVersion: 'test',
+          decision: {
+            action: 'native',
+            diagnostics: {
+              reasonCode: 'native_sufficient',
+              stage: 'capability',
+              missing: [],
+              nextAction: '',
+            },
+          },
+        }),
+      ) as unknown as typeof fetch & ReturnType<typeof vi.fn>;
+
+    /** `entry` is how Claude Code was started: a terminal window unless a test says otherwise. */
+    async function pluginServer(session: string, fetchImpl: typeof fetch, entry = 'cli') {
+      const { homeDir, transcript } = await home(session);
+      const server = buildRouterMcpServer({
+        dataDir: dir,
+        homeDir,
+        // A home whose default data dir is not `dir`: only the record marks a script install.
+        inside: {
+          moduleDir: placePluginCopy(join(dir, 'cache', 'eververb')),
+          home: homeDir,
+          env: { CLAUDE_CODE_ENTRYPOINT: entry },
+        },
+        handlerDeps: { cwd: dir, signer: await testWalletProvider().getSigner() },
+        hookDeps: {
+          baseUrl: 'https://router.test',
+          fetchImpl,
+          warn: () => undefined,
+          env: { TENJIN_WALLET_KEY: generatePrivateKey() },
+        },
+      });
+      const client = await connect(server);
+      const prompt = async (): Promise<string> => {
+        const called = await client.callTool({
+          name: 'hook',
+          arguments: substituted('prompt', promptEvent(session, transcript)),
+        });
+        return (called.content as { text: string }[])[0]!.text;
+      };
+      const close = async () => {
+        await client.close();
+        await server.close();
+      };
+      return { prompt, close };
+    }
+
+    it('routes nothing beside a script install, and says once which install is the router', async () => {
+      // Caught: two routers on one machine, each routing and paying for the
+      // same prompt.
+      await writeFile(join(dir, HOSTS_FILE), JSON.stringify({ hosts: ['claude'] }));
+      const fetchImpl = native();
+      const { prompt, close } = await pluginServer('quiet-copy', fetchImpl);
+      try {
+        expect(JSON.parse(await prompt())).toEqual({ systemMessage: SECOND_COPY_SENTENCE });
+        expect(await prompt()).toBe('');
+        expect(fetchImpl).not.toHaveBeenCalled();
+      } finally {
+        await close();
+      }
+    });
+
+    it('routes when it is the only install, and says once what it sends', async () => {
+      const fetchImpl = native();
+      const { prompt, close } = await pluginServer('lone-copy', fetchImpl);
+      try {
+        expect(JSON.parse(await prompt())).toEqual({ systemMessage: SHARING_SENTENCE });
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+        expect(await prompt()).not.toContain(SHARING_SENTENCE);
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+      } finally {
+        await close();
+      }
+    });
+
+    it('says what it sends again in a window, after a print run that nobody read', async () => {
+      // Caught: `claude -p` as the first session routes the prompt, prints only
+      // the answer, and uses up the machine's one line about what is sent.
+      const fetchImpl = native();
+      const printRun = await pluginServer('print-run', fetchImpl, 'sdk-cli');
+      try {
+        expect(await printRun.prompt()).toContain(SHARING_SENTENCE);
+      } finally {
+        await printRun.close();
+      }
+      const terminal = await pluginServer('terminal', fetchImpl);
+      try {
+        expect(await terminal.prompt()).toContain(SHARING_SENTENCE);
+        expect(await terminal.prompt()).not.toContain(SHARING_SENTENCE);
+      } finally {
+        await terminal.close();
+      }
+    });
+
+    it('does not say it sends prompts in a directory where the router is off', async () => {
+      await writeFile(
+        join(dir, 'config.json'),
+        JSON.stringify({ router: { enabled: false }, install: { improveAsked: true } }),
+      );
+      const fetchImpl = native();
+      const { prompt, close } = await pluginServer('off-copy', fetchImpl);
+      try {
+        expect(await prompt()).not.toContain(SHARING_SENTENCE);
+        expect(fetchImpl).not.toHaveBeenCalled();
+      } finally {
+        await close();
+      }
+    });
   });
 
   /** A session's first prompt fires before Claude Code writes its transcript:
@@ -1390,7 +1511,7 @@ describe('the top-up at the start of eververb mcp', () => {
     for (const o of observers.splice(0)) o.dispose();
   });
 
-  async function started(config: Record<string, unknown>) {
+  async function started(config: Record<string, unknown>, inside?: RouterMcpOptions['inside']) {
     await writeFile(join(dir, 'config.json'), JSON.stringify(config));
     const fake = new FakeRouter();
     const payer = new RoutingPayer(payerDeps(fake, dir, privateKeyToAccount(generatePrivateKey())));
@@ -1413,6 +1534,7 @@ describe('the top-up at the start of eververb mcp', () => {
       // `router.*` resolves from this test's own git root, never the suite's cwd.
       handlerDeps: { cwd: dir },
       topUpAtStart: true,
+      ...(inside !== undefined ? { inside } : {}),
     });
     return { fake, payer, server };
   }
@@ -1442,6 +1564,49 @@ describe('the top-up at the start of eververb mcp', () => {
     } finally {
       await server.close();
     }
+  });
+
+  describe("in the Claude Code plugin's own copy", () => {
+    const plugin = (createWallet: () => Promise<unknown>) => ({
+      moduleDir: placePluginCopy(join(dir, 'cache', 'eververb')),
+      home: join(dir, 'home'),
+      createWallet,
+    });
+
+    it('makes the wallet an install would have made, then funds the channel', async () => {
+      // A plugin added in a running session starts its server and fires no
+      // SessionStart, so the server's start is where the wallet is made.
+      const createWallet = vi.fn(async () => undefined);
+      const { fake, payer, server } = await started(
+        { maxAutoSpend: '250000' },
+        plugin(createWallet),
+      );
+      try {
+        await vi.waitFor(() => expect(fake.depositedOn).toEqual(['warm']));
+        await payer.idle();
+        expect(createWallet).toHaveBeenCalledTimes(1);
+      } finally {
+        await server.close();
+      }
+    });
+
+    it('makes no wallet and funds nothing beside a script install', async () => {
+      await writeFile(join(dir, HOSTS_FILE), JSON.stringify({ hosts: ['claude'] }));
+      const createWallet = vi.fn(async () => undefined);
+      const { fake, payer, server } = await started(
+        { maxAutoSpend: '250000' },
+        plugin(createWallet),
+      );
+      try {
+        await payer.prewarm();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await payer.idle();
+        expect(createWallet).not.toHaveBeenCalled();
+        expect(fake.log).toEqual([]);
+      } finally {
+        await server.close();
+      }
+    });
   });
 });
 

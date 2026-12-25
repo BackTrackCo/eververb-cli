@@ -20,6 +20,7 @@ import { runRouterInstall } from '../router/install';
 import { RECONNECT_FIX } from '../router/mcp-processes';
 import { ROUTING_FEE_TERMS } from '../router/spend-question';
 import { attestationsFor } from '../lib/fixtures/npm-attestations';
+import { placePluginCopy } from '../lib/plugin-copy-test-utils';
 import { nodeBinPath, versionEntry } from '../lib/runtime-layout';
 import type { NodePin } from '../lib/runtime-place';
 import type { GlobalFlags } from '../context';
@@ -321,6 +322,30 @@ describe('runUpdate', () => {
 
   // npx never had a global to replace, and writing one would silently change
   // nothing about what the next `npx eververb` runs.
+  it("refuses from the Claude Code plugin's own copy, the check included, with no network call", async () => {
+    // Caught: `update` installing an npm global beside a plugin that Claude
+    // Code replaces whole, or `--check` naming an npm release the plugin
+    // cannot move to.
+    const forbiddenFetch = vi.fn(async () => {
+      throw new Error('no network call from a plugin copy');
+    }) as unknown as typeof fetch;
+    for (const check of [false, true]) {
+      const err = await caught(async () =>
+        runUpdate(
+          { check },
+          makeCtx().ctx,
+          await deps({
+            moduleDir: placePluginCopy(join(dir, 'eververb')),
+            fetchImpl: forbiddenFetch,
+          }),
+        ),
+      );
+      expect(err.code).toBe('REFUSED');
+      expect(err.fix).toContain('/plugin');
+    }
+    expect(forbiddenFetch).not.toHaveBeenCalled();
+  });
+
   it('refuses an npx run rather than installing a global the user never had', async () => {
     const { ctx } = makeCtx();
     const err = await caught(async () =>

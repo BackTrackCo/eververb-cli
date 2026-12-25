@@ -1,6 +1,7 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, dirname, join, sep } from 'node:path';
 import { CliError } from './errors';
+import { isPluginCopy, PLUGIN_UPDATE_FIX } from './plugin-copy';
 
 /**
  * WHERE this build is installed, and what that implies about replacing it.
@@ -37,8 +38,9 @@ interface Refusal {
   needsVersion: boolean;
   /**
    * Does it apply to `--check`? Everything here is a reason not to WRITE, and
-   * `--check` only reports, so today nothing does. An entry that ever answers
-   * yes is one whose test says the REPORT would be wrong, not the install.
+   * `--check` only reports, so only the plugin copy does: an entry that
+   * answers yes is one whose test says the REPORT would be wrong, not the
+   * install.
    */
   appliesToCheck: boolean;
 }
@@ -50,6 +52,18 @@ interface Refusal {
  * that `isGlobalTree` is not written for.
  */
 export const REFUSALS: readonly Refusal[] = [
+  {
+    // First: the plugin's folder is Claude Code's to replace, whole. It also
+    // answers `--check`, whose npm comparison says nothing about a plugin
+    // that moves only when its marketplace entry does.
+    test: isPluginCopy,
+    error: () =>
+      new CliError('REFUSED', "This eververb is the Claude Code plugin's own copy", {
+        fix: PLUGIN_UPDATE_FIX,
+      }),
+    needsVersion: false,
+    appliesToCheck: true,
+  },
   {
     test: isSourceCheckout,
     error: () =>

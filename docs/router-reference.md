@@ -195,6 +195,15 @@ The plugin permits its request tool and denies model use of its internal hook to
 
 Without a runnable Claude binary, a folder installation can register the same plugin.
 
+The build also writes a self-contained plugin at `dist-plugin/eververb`, for a Claude Code plugin marketplace. It is not in the npm package and is not published yet. That folder holds the CLI, so nothing outside it is needed except Node.js 22 or newer on the PATH Claude Code starts with. It differs from an installer setup in these ways:
+
+- Its server and hooks run `node` from PATH. With no Node, or an older one, the plugin says so in one line and does nothing else.
+- It creates the local wallet the first time its server starts, without a question, unless a wallet exists or you chose to have none (`eververb install --no-wallet`, or a "no" to the install question). Spend limits start at their defaults.
+- It shows one line about what it sends, once per machine, in a Claude Code window. A print run (`claude -p`) shows no hook lines, so it does not use up that one time. The Terms and the Privacy Policy are on the plugin's listing and in its README.
+- Claude Code updates and removes it (`/plugin`). `eververb update`, `eververb install` and `eververb uninstall` refuse from that copy and say so. It never starts the background updater.
+- Where the installer has already set up Claude Code, the installer's EverVerb stays the router. The plugin copy routes nothing, creates no wallet, and says once that it stays off.
+- Your assistant's Bash tool finds `eververb` in the plugin's `bin/`. Your own terminal does not, so a line you read names that file by its full path.
+
 Codex uses its own plugin and trust APIs; [setup](./agent-permissions.md#codex) covers its hooks and approvals. Three MCP hook legs route the prompt and the calls before and after web tools; other hooks deny model use of the internal tool and permit the request tool under local spend controls. Trust is read back from Codex: EverVerb never invents trust hashes or enables unrelated hooks. A Codex too old for MCP hook calls keeps its earlier plugin and gets an upgrade instruction. A denied web search can be retried natively.
 
 ## Runtime and wallet storage

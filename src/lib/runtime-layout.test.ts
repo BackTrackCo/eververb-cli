@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { placePluginCopy } from './plugin-copy-test-utils';
 import {
   handoffTarget,
   markLive,
@@ -146,6 +147,18 @@ describe('handoffTarget', () => {
     place(current.cli, current.node);
     const inside = pathToFileURL(versionEntry(root, '0.1.0-alpha.32')).href;
     expect(handoffTarget(inside, '0.1.0-alpha.32', {}, home)).toBeNull();
+  });
+
+  it('never applies to the copy inside the Claude Code plugin, whose server is that same build', () => {
+    // Caught: `eververb status` typed in a plugin session answering from a
+    // runtime an earlier script install left, a different build from the
+    // server Claude Code runs.
+    writeState({ schemaVersion: 1, current, previous: null, pending: null });
+    place(current.cli, current.node);
+    const plugin = pathToFileURL(
+      join(placePluginCopy(join(home, 'cache', 'eververb')), 'index.js'),
+    ).href;
+    expect(handoffTarget(plugin, '0.1.0-alpha.32', {}, home)).toBeNull();
   });
 
   it('never applies under a non-default TENJIN_DATA_DIR, and does under the default spelled out', () => {
