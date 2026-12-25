@@ -433,3 +433,66 @@ describe('rpcWalletChain', () => {
     );
   });
 });
+
+/**
+ * THE OPT-IN LIVE CHECK. Off unless its variables are set, so CI and a plain
+ * test run never reach a network. It asks a REAL wallet contract, over a
+ * public RPC, whether it accepts what this file's recipe signs, which the
+ * offline tests above can only model. Run it after any change to the recipe,
+ * and when the wallet vendor may have changed its contract:
+ *
+ *   EVERVERB_LIVE_SIGNED_IN_WALLET      the wallet contract's address
+ *   EVERVERB_LIVE_SIGNED_IN_PERMISSION  the 4-byte permission id of the key
+ *   EVERVERB_LIVE_SIGNED_IN_KEY         a key registered on that wallet (a throwaway test key)
+ *   EVERVERB_LIVE_SIGNED_IN_RPC         optional; default Base Sepolia's public RPC
+ *   EVERVERB_LIVE_SIGNED_IN_CHAIN       optional; default 84532 (Base Sepolia)
+ *
+ * It sends nothing and spends nothing: two read-only `eth_call`s.
+ */
+const LIVE = {
+  wallet: process.env.EVERVERB_LIVE_SIGNED_IN_WALLET,
+  permissionId: process.env.EVERVERB_LIVE_SIGNED_IN_PERMISSION,
+  key: process.env.EVERVERB_LIVE_SIGNED_IN_KEY,
+  rpc: process.env.EVERVERB_LIVE_SIGNED_IN_RPC ?? 'https://sepolia.base.org',
+  chainId: Number(process.env.EVERVERB_LIVE_SIGNED_IN_CHAIN ?? 84532),
+};
+
+describe.skipIf(
+  LIVE.wallet === undefined || LIVE.permissionId === undefined || LIVE.key === undefined,
+)('live: a real wallet contract', () => {
+  const wallet = (): KernelWallet => ({
+    address: LIVE.wallet as Address,
+    chainId: LIVE.chainId,
+    kernel: { name: 'Kernel', version: '0.3.3' },
+    permissionId: LIVE.permissionId as Hex,
+  });
+  /** A payment of the kind the wallet is asked about: its hash is what USDC would pass. */
+  const payment = () =>
+    hashTypedData({
+      ...SETTLED.payment,
+      domain: { ...SETTLED.payment.domain, chainId: LIVE.chainId },
+      message: { ...SETTLED.payment.message, from: LIVE.wallet as Address },
+    });
+  const ask = (hash: Hex, signature: Hex) =>
+    rpcWalletChain(() => LIVE.rpc).accepts({
+      wallet: LIVE.wallet as Address,
+      chainId: LIVE.chainId,
+      hash,
+      signature,
+      timeoutMs: 10_000,
+    });
+
+  it('accepts a payment signed by the recipe, and refuses it for another payment', async () => {
+    const computer = privateKeyToAccount(LIVE.key as Hex);
+    const hash = payment();
+    const signature = await signForKernelWallet(wallet(), computer, hash);
+    expect(await ask(hash, signature)).toBe('accepted');
+    expect(await ask(hashMessage('another payment'), signature)).toBe('refused');
+  }, 30_000);
+
+  it('refuses a key that is not registered on it', async () => {
+    const stranger = privateKeyToAccount(generatePrivateKey());
+    const hash = payment();
+    expect(await ask(hash, await signForKernelWallet(wallet(), stranger, hash))).toBe('refused');
+  }, 30_000);
+});
