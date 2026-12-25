@@ -710,6 +710,30 @@ describe('the approved operation payment plan', () => {
       expect(stub.feePayments).toBe(1);
     },
   );
+
+  it.each([undefined, 2])(
+    'asks for funds and offers no second attempt when the service says the wallet is short (count %s)',
+    async (count) => {
+      const stub = new Stub({ lead: SPEC_A(), set: [SET[0]!] }, [{ ...A, shortOfFunds: true }]);
+      const base = deps(stub, { approves: true });
+      const chainFetch = (async () =>
+        new Response(
+          JSON.stringify({ jsonrpc: '2.0', id: 1, result: `0x${'0'.repeat(64)}` }),
+        )) as typeof fetch;
+      const d = { ...base, payDeps: { ...base.payDeps, chainFetch } };
+      const result = await runRequestTool(
+        { operation: OP, input: INPUT, ...(count !== undefined ? { count } : {}) },
+        d,
+      );
+      const said = textOf(result);
+      expect(said).not.toContain('no result came back');
+      expect(said).not.toContain('second attempt');
+      expect(result.envelope.quote).toBeUndefined();
+      expect(result.summary).toMatch(/more than your EverVerb balance.*eververb fund/s);
+      expect(said).toContain('The routing fee of this run was paid, and a new call pays it again.');
+      expect(String(result.envelope.nextStep)).toContain('After the funds arrive');
+    },
+  );
 });
 
 describe('a service reply lost after the payment was signed', () => {
