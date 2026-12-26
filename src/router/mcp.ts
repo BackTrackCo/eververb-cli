@@ -108,19 +108,18 @@ const CONFIG_RULE =
   "still runs through `{operation}`, or `{tool}` for a free one. Never change EverVerb's settings yourself.";
 
 /**
- * THE USER'S OWN MCP SERVER OR CLI COMES FIRST. Soft guidance, and the only
- * thing that says so: EverVerb never looks at which servers or CLIs the user
- * has. Near the start of the instructions, because Claude Code cuts them after
- * {@link MAX_INSTRUCTIONS_CHARS} characters.
+ * THE USER'S OWN MCP SERVER, CLI OR SKILL COMES FIRST. Soft guidance, and the
+ * only thing that says so: EverVerb never looks at which servers, CLIs or
+ * skills the user has. Near the start of the instructions, because Claude Code
+ * cuts them after {@link MAX_INSTRUCTIONS_CHARS} characters.
  */
 export const OWN_SERVER_RULE =
-  'If the user has their own MCP server or the provider’s own CLI for a task, call it ' +
-  'directly and leave `request` out, even when a hook line offers a tool. The call uses the ' +
-  'user’s provider plan ' +
-  'and has no EverVerb fee. If they name an account with neither here, help them add the ' +
-  'provider’s own MCP server to this assistant. If that call fails, say why and ask before you ' +
-  'run a paid EverVerb tool. An EverVerb tool the user asks for by name still runs. Never ask ' +
-  'for a key or token in chat.';
+  'If the user has their own MCP server, the provider’s own CLI or a skill they set up for a ' +
+  'task, use it in place of `request`, even when a hook line offers a tool. Their server or ' +
+  'CLI uses their provider plan, with no EverVerb fee. If they name an account with no MCP ' +
+  'server or CLI here, help them add the provider’s own MCP server to this assistant. If their ' +
+  'server, CLI or skill fails, say why and ask before you run a paid EverVerb tool. An ' +
+  'EverVerb tool the user asks for by name still runs. Never ask for a key or token in chat.';
 
 /** Claude Code cuts an MCP server's instructions after this many characters. */
 export const MAX_INSTRUCTIONS_CHARS = 4_096;
