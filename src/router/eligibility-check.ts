@@ -1,5 +1,4 @@
-import { evaluateSpendPolicy, type SpendPolicy } from '../lib/policy';
-import { readSpendSummary, spentOf } from '../lib/spend-ledger';
+import type { SpendPolicy } from '../lib/policy';
 import { readUsdcBalance } from '../lib/usdc-balance';
 import { describeWallet } from '../lib/wallet';
 import type { WalletProvider, WalletVerification } from '../lib/wallet/provider';
@@ -17,8 +16,6 @@ import {
   CHANNEL_DEPOSIT_ATOMIC,
   feeRefusal,
   LEGACY_ROUTING_QUOTE_ATOMIC,
-  MAX_CHANNEL_DEPOSIT_ATOMIC,
-  refusedWhy,
   routingDepositAtomic,
 } from './fee';
 import { UNKNOWN_DETAIL } from './wallet-reasons';
@@ -36,6 +33,8 @@ export interface EligibilityInput {
   dataDir: string;
   env: NodeJS.ProcessEnv;
   policy: SpendPolicy;
+  /** Sample fee from the router probe, when it returned a readable 402. */
+  quoteAtomic?: bigint;
   rpcUrl: string;
   /** The router's host (the creator a deposit pays). */
   host: string;
@@ -52,7 +51,6 @@ export interface EligibilityInput {
     o: { timeoutMs: number; fetchImpl?: typeof fetch },
   ) => Promise<bigint | null>;
   readCredit?: (dataDir: string, address: string) => Promise<bigint>;
-  readSpent?: (dataDir: string) => Promise<bigint>;
 }
 
 export interface Eligibility {
@@ -73,13 +71,6 @@ export interface Eligibility {
 /** An unknown verdict worded from UNKNOWN_DETAIL. */
 function unknownSign(reason: 'check_failed' | 'not_checked'): SignVerdict {
   return { status: 'unknown', reason, detail: UNKNOWN_DETAIL[reason]! };
-}
-
-/** The spent total the deposit is evaluated against: the ledger as an
- *  authorization would see it, and nothing for an absent one. */
-async function defaultReadSpent(dataDir: string): Promise<bigint> {
-  const ledger = await readSpendSummary(dataDir);
-  return ledger === null ? 0n : spentOf(ledger);
 }
 
 /**
@@ -124,8 +115,7 @@ async function check(input: EligibilityInput, facts: WalletFacts): Promise<Eligi
   const { sign, savedSign } = await signing(input, facts, describeError);
   const source = sign.status === 'ready' ? (sign.source ?? null) : null;
 
-  const [spent, creditAtomic, balanceAtomic] = await Promise.all([
-    (input.readSpent ?? defaultReadSpent)(input.dataDir).catch(() => null),
+  const [creditAtomic, balanceAtomic] = await Promise.all([
     address === null
       ? Promise.resolve(null)
       : (input.readCredit ?? channelCredit)(input.dataDir, address).catch(() => null),
@@ -137,27 +127,25 @@ async function check(input: EligibilityInput, facts: WalletFacts): Promise<Eligi
         }).catch(() => null),
   ]);
 
-  // Doctor has no live SDK quote; estimate the announced target and the
-  // router's fixed quote using the same liquidity policy as the deposit strategy.
+  // The entire fee meets the limits (`feeRefusal`). A deposit meets none: it is
+  // the user's own money set aside, sized as the payer sizes it.
+  const quoteAtomic = input.quoteAtomic ?? LEGACY_ROUTING_QUOTE_ATOMIC;
+  const credit = creditAtomic ?? 0n;
+  const neededAtomic = quoteAtomic > credit ? quoteAtomic - credit : 0n;
+  const maxAtomic = neededAtomic > CHANNEL_DEPOSIT_ATOMIC ? neededAtomic : CHANNEL_DEPOSIT_ATOMIC;
   const depositAtomic = routingDepositAtomic({
     suggestedAtomic: CHANNEL_DEPOSIT_ATOMIC,
-    neededAtomic: LEGACY_ROUTING_QUOTE_ATOMIC,
+    neededAtomic,
     balanceAtomic,
-    perCallAtomic: input.policy.maxAutoSpendAtomic,
-    maxAtomic: MAX_CHANNEL_DEPOSIT_ATOMIC,
-  });
-  const deposit = evaluateSpendPolicy(input.policy, {
-    mode: 'automatic',
-    amountAtomic: depositAtomic,
-    creator: input.host,
-    sessionSpentAtomic: spent ?? 0n,
+    perCallAtomic: maxAtomic,
+    maxAtomic,
   });
   const routing = canPayRouting({
-    // No quote to go on here: the router's fixed quote.
-    feeRefusal: feeRefusal(input.policy, input.host, LEGACY_ROUTING_QUOTE_ATOMIC),
+    quoteAtomic,
+    feeRefusal: feeRefusal(input.policy, input.host, quoteAtomic),
     sign,
     creditAtomic,
-    depositRefusal: deposit.decision === 'allow' ? null : refusedWhy(deposit.reason),
+    depositRefusal: null,
     depositAtomic,
     balanceAtomic,
   });

@@ -41,7 +41,7 @@ const folder = () => join(home, '.claude', 'skills', 'eververb-router');
 const ADDRESS = '0x3c0D84055994c3062819Ce8730869D0aDeA4c3Bf';
 
 /** The routing fee's terms, as the selector shows them. */
-const FEE_TERMS = `EverVerb charges 15% of the estimated tool cost for paid recommendations. Tool use is billed separately. Routing top-ups count toward your limits.`;
+const FEE_TERMS = `EverVerb adds a 5% routing fee to the estimated tool cost. Your limits cover the tool and the fee together.`;
 /** What a run that could not ask prints for the agent that ran it. */
 const QUESTION = `EverVerb pays for tools from a balance you add. Your card is charged only when you add funds. Nothing renews. How much can your agent spend from its balance? ${FEE_TERMS}`;
 const ASK_LINES = [
@@ -711,6 +711,7 @@ describe('the doctor this release registers', () => {
       'wallet',
       'claude session',
       'router',
+      'operations',
     ]);
     // The experiment ships off, and doctor says so in its one line.
     const experimental = data_.checks.find((c) => c.name === 'experimental') as unknown as {
@@ -934,8 +935,6 @@ describe('the install readout and the status window', () => {
       policy: {
         maxAutoSpendAtomic: 1_000_000n,
         sessionBudgetAtomic: 1_000_000n,
-
-        allowlistCreators: [],
       },
     });
     await auth.authorize({ amountAtomic: 10_000n, creator: 's', requestKey: 'k' });

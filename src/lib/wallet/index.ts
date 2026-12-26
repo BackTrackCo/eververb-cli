@@ -107,13 +107,18 @@ export function resolveSpendAuthorizer(
   return createLocalSpendAuthorizer({
     dir: ctx.dataDir,
     policy,
-    onCorrupt: (reason) =>
-      emitNotice(
-        ctx.io,
-        `spend ledger at ${spendLedgerPath(ctx.dataDir)} was unreadable (${reason}); spending window restarted`,
-        { json: ctx.flags.json },
-      ),
+    onCorrupt: corruptLedgerNotice(ctx),
   });
+}
+
+/** Says that the spend ledger could not be read, so its window starts over. */
+export function corruptLedgerNotice(ctx: CommandContext): (reason: string) => void {
+  return (reason) =>
+    emitNotice(
+      ctx.io,
+      `spend ledger at ${spendLedgerPath(ctx.dataDir)} was unreadable (${reason}); spending window restarted`,
+      { json: ctx.flags.json },
+    );
 }
 
 /**

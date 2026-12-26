@@ -66,7 +66,7 @@ const RESERVATION = 'rsv-test';
 async function planned(amountAtomic: bigint): Promise<PlanSlot> {
   const plan = await admitPlan([{ amountAtomic, creator: 'seller.example' }], {
     dataDir: dir,
-    policy: { maxAutoSpendAtomic: 10n ** 12n, sessionBudgetAtomic: null, allowlistCreators: [] },
+    policy: { maxAutoSpendAtomic: 10n ** 12n, sessionBudgetAtomic: null },
   });
   if (!('admitted' in plan)) throw new Error('a roomy plan was not admitted');
   return plan.admitted[0]!;
@@ -1391,7 +1391,7 @@ describe('runPay, a paid call that failed', () => {
     const asked = chain(false);
     const authorizer = createLocalSpendAuthorizer({
       dir,
-      policy: { maxAutoSpendAtomic: 10n ** 12n, sessionBudgetAtomic: null, allowlistCreators: [] },
+      policy: { maxAutoSpendAtomic: 10n ** 12n, sessionBudgetAtomic: null },
     });
     const err = (await runPay({ url: TENJIN_URL, yes: true }, makeCtx(), {
       ...PUBLIC_DNS,
@@ -3352,7 +3352,6 @@ describe('a direct pay the seller refused', () => {
         policy: {
           maxAutoSpendAtomic: 10n ** 12n,
           sessionBudgetAtomic: null,
-          allowlistCreators: [],
         },
       });
       await expect(

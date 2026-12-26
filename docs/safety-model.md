@@ -19,7 +19,7 @@ Automatic routing, an explicitly approved over-limit quote, direct `eververb pay
 
 A signed authorization can be charged after a process exits or reports an error. EverVerb counts transmitted automatic authorizations conservatively; only eligible chain-proven expiry releases their exposure. A result file, HTTP success or provider's claim of failure is not settlement proof. Check payment records before retrying an uncertain purchase.
 
-A routing answer can cost its quoted fee even when it suggests no tool, and offers show no fee. Fees come from a routing balance that EverVerb tops up from your wallet. A deposit never exceeds `maxAutoSpend` or the current top-up limit, passes the automatic spend policy before signing and counts against your limits once; fees drawn from it do not count again. A failed balance lookup sends no deposit. [How a deposit is sized →](./router-reference.md#routing-fee-and-deposit)
+EverVerb charges 5% of the estimated tool cost to route a paid run. Small routing fees come from a prepaid balance. EverVerb moves $0.05 from your wallet to it when it runs low. That money stays yours until a fee uses it, and only the fee counts toward your limits, together with the tool price. A limit of 0 stops the top-up, and the wallet must hold the service maximum before a fee is paid. Where the wallet balance cannot be read and the routing balance covers the fee, the fee is paid and the tool payment can still fail. A failed balance lookup sends no deposit. `eververb refund` returns what is left. [How a deposit is sized →](./router-reference.md#routing-fee-and-deposit)
 
 ## Destination and result limits
 
