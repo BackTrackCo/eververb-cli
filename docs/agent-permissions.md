@@ -88,11 +88,11 @@ Bash(eververb config prefer:*)
 
 "Run EverVerb's picks automatically" (`eververb config replacement on`) is off by default. With it on, in Claude Code with the EverVerb plugin, a WebSearch or WebFetch your main assistant is about to make can be answered in place by the service EverVerb's router picks for it, within your settings and spending limits; a call over a limit is offered as usual and asks you first. Each one is a charge you are not asked about separately, so it names the service, its price and the search or fetch it replaced, and the paid ledger marks it `via: "swap"`. Codex and other agents keep getting ordinary offers.
 
-## Your own accounts
+## Your own provider plans
 
-Ask your assistant to use your own Apify, fal, Firecrawl or Exa account, or any MCP server by its https address, and it runs `eververb connect <name>`. You approve the sign-in in your browser; where no browser can open, run `eververb connect <name> --paste` in your own terminal and type the key at its hidden prompt. Never paste a key into a chat. EverVerb checks the account's tools for free, keeps the sign-in encrypted on this machine with its key in your OS keychain, and puts the account first for its jobs unless you say `--no-prefer`. No token, key or code reaches EverVerb's server; the router only learns which of the accounts it lists are connected here. [Every command →](./router-reference.md#your-own-accounts)
+Add your provider's MCP server in your assistant. Its calls use your provider plan. Your assistant calls that server directly: EverVerb takes no part in the call, charges no fee for it and never sees its sign-in, and its cost doesn't count toward your EverVerb limits. Your assistant is told to use a server you added for its jobs, and to ask before it runs a paid EverVerb tool when that server fails. An EverVerb tool you ask for by name still runs.
 
-Your own plan pays for calls on your account: they don't count toward `maxAutoSpend` or the daily budget, which cap your EverVerb balance only. When the account refuses a call (its sign-in expired, or its plan or rate limit ran out), EverVerb stops with the reason and offers its own tool for the job with its price, and nothing is charged until you pick. `eververb config fallback on --source <account>` makes that switch automatic for one account. A paid EverVerb run still has its routing fee.
+## Reading your balance and spend
 
 `eververb status` and `eververb usage` only read: your balance from the chain, this machine's files and your settings. These rules let your assistant read them without a prompt each time:
 
@@ -101,8 +101,6 @@ Bash(eververb status)
 Bash(eververb status --json)
 Bash(eververb usage:*)
 ```
-
-`connect`, `disconnect` and `config fallback` stay behind your host's normal permission prompt, because each changes what can be called and who pays.
 
 ## What the hooks send
 

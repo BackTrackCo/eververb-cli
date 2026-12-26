@@ -523,12 +523,8 @@ async function swap($: Dollar, e: Json): Promise<ToolCallResult | null> {
   const envelope = envelopeOf(text);
   if (text === undefined || envelope?.via !== 'swap') return null;
   // THE LOOKUP RAN: from here the answer is its result, whatever the drawing
-  // makes of it, and the native call never runs as well. A connected account
-  // that refused before anything ran is drawn as refused, never as a lookup
-  // that ran; its words, and EverVerb's own tool, are the call's refusal.
-  const refused = asRecord(envelope.refused) !== undefined;
-  const ended = refused ? { ...endOf(envelope), status: 'refused' } : endOf(envelope);
-  await drawSwap($, e.tool_use_id, tool, e, ended, onAccount(envelope.cost)).catch(() => undefined);
+  // makes of it, and the native call never runs as well.
+  await drawSwap($, e.tool_use_id, tool, e, endOf(envelope)).catch(() => undefined);
   const status = String(envelope.status);
   if (status !== 'fulfilled' && status !== 'running') return { deny: text };
   const elapsed = Math.max(0, (await $.clock.now().catch(() => startedAt)) - startedAt);
@@ -547,20 +543,19 @@ async function swap($: Dollar, e: Json): Promise<ToolCallResult | null> {
 }
 
 /** The row, its state and the one transcript line for a call answered in
- *  place. `account`: the user's own plan paid, which the row says. */
+ *  place. */
 async function drawSwap(
   $: Dollar,
   id: string,
   tool: 'WebSearch' | 'WebFetch',
   e: Json,
   ended: Partial<EverVerbRow>,
-  account: boolean,
 ): Promise<void> {
   const key = nativeKey(tool, e);
   const held = await offerRecord($, id, key);
   const label = ended.label ?? held?.label ?? 'EverVerb lookup';
   const asked = nativeArgument(e);
-  const shown = held?.price ?? (account ? ACCOUNT_PRICE : undefined);
+  const shown = held?.price;
   const price = shown !== undefined ? { price: shown } : {};
   await $.state.set(
     { ...HELD, id },
@@ -572,20 +567,8 @@ async function drawSwap(
   );
   const native = NATIVE_NAMES[tool];
   const cost = ended.paid ?? shown;
-  $.ui.log(
-    ended.status === 'refused'
-      ? `Your account refused ${label}, so ${native} did not run`
-      : `EverVerb ran ${label} in place of ${native}${cost !== undefined ? ` · ${cost}` : ''}`,
-  );
+  $.ui.log(`EverVerb ran ${label} in place of ${native}${cost !== undefined ? ` · ${cost}` : ''}`);
   $.ui.invalidate('ui.render');
-}
-
-/** What a row says a call on the user's own account cost: their plan paid it. */
-const ACCOUNT_PRICE = 'your account';
-
-/** A cost line saying the user's own account was billed, not the balance. */
-function onAccount(cost: unknown): boolean {
-  return Array.isArray(cost) && /^billed to your .+ account\b/.test(String(cost[0]));
 }
 
 function hasEntries(value: unknown): boolean {
@@ -668,11 +651,8 @@ async function describeFree(
   };
 }
 
-/** What the specs cost together, `takes` times each: `$0.04`, or `up to $0.05`.
- *  A service on the user's own account costs the balance nothing: its own
- *  plan pays, and the row says so. */
+/** What the specs cost together, `takes` times each: `$0.04`, or `up to $0.05`. */
 function priced(specs: (Json | null)[], takes: bigint): { price?: string } {
-  if (specs.length === 1 && asRecord(specs[0]?.mcp) !== undefined) return { price: ACCOUNT_PRICE };
   let total = 0n;
   let varies = false;
   for (const spec of specs) {

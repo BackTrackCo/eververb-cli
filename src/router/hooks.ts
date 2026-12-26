@@ -18,21 +18,17 @@ import {
   type PendingCall,
   type Sealed,
 } from './context';
-import { storeAccountOffer, storeChoices, storeLabel, storeSpecs } from './specs';
+import { storeChoices, storeLabel, storeSpecs } from './specs';
 import { requestOffer } from './operation-request';
 import { storeOffer } from './operation-store';
 import {
-  isAccountSpec,
   REQUIRES_UNMET,
   ROUTE_PAID_PATH,
-  type AccountOfferSpec,
-  type AnyOfferSpec,
   type Bound,
   type HookDecision,
   type HookResponse,
   type OfferSpec,
 } from './decision';
-import { accountLacks } from './accounts/presence';
 import { keepDecided, takeDecided, type Decided } from './decided';
 import { canSign, type SignVerdict } from './eligibility';
 import { unpaidSentence, type RouteFor } from './fee';
@@ -739,15 +735,6 @@ async function vetOffer<T extends OfferDecision>(
   // AN OFFER OF TASKS IS FREE: no seller to pay, no wallet to open, nothing for
   // the spend policy to check. Its run is quoted and checked when it is made.
   if (isTaskOffer(offer)) return { offer };
-  // THE USER'S OWN PLAN PAYS an account's call: nothing for the spend policy
-  // or the wallet to check, and it is offered alone. One whose call this
-  // account was found to lack when it was connected is left out, rather than
-  // leading its task and failing when called: the hook stays silent.
-  const lead = accountLeadOf(offer);
-  if (lead !== undefined) {
-    if (await accountLacks(deps.dataDir, lead)) return { withheld: 'account lacks this job' };
-    return { offer };
-  }
   const terms = termsOf(offer);
   if (terms.endpoint === undefined) return { withheld: 'no endpoint to pay' };
   const shortfall = await spendShortfall({ ...terms, endpoint: terms.endpoint }, deps, deadline);
@@ -770,7 +757,7 @@ function listedPrices(offer: OfferDecision): bigint[] {
   if (offer.action === 'offer') return [];
   return (offer.specs ?? [])
     .filter((spec) => spec.id !== offer.id)
-    .flatMap((spec) => (isAccountSpec(spec) ? [] : [BigInt(spec.priceAtomic)]));
+    .map((spec) => BigInt(spec.priceAtomic));
 }
 
 /** A listed price as a line quotes one: dollars with at least two decimals. */
@@ -972,12 +959,10 @@ export interface ShortfallHookOutcome extends NativeHookOutcome {
 type ExecuteDecision = Extract<HookDecision, { action: 'execute' }>;
 
 /**
- * AN ANSWER THAT OFFERS SOMETHING: a curated capability (`execute`), a
- * service on the user's own account (an `execute` led by one), or a
+ * AN ANSWER THAT OFFERS SOMETHING: a curated capability (`execute`), or a
  * pay-per-call service the server found for a step nothing curated serves
  * (`discovered`). Each carries an id and a finished line, and every hook
- * shows them in the same place, under the same rules; only one the balance
- * pays meets the spend check.
+ * shows them in the same place, under the same rules.
  */
 type OfferDecision = Extract<HookDecision, { action: 'execute' | 'discovered' | 'offer' }>;
 
@@ -999,27 +984,7 @@ const isTaskOffer = (
   decision: HookDecision | null,
 ): decision is Extract<HookDecision, { action: 'offer' }> => decision?.action === 'offer';
 
-/**
- * AN OFFER LED BY A SERVICE ON THE USER'S CONNECTED ACCOUNT (plan 37): no
- * URL, nothing the balance pays, and EverVerb's own route for the job beside
- * it, which a refusal offers. The server sends one only for an account this
- * machine's settings name, alone, with `bound` when it can run in place of the
- * native call it holds. Its lead's own spec, or undefined: an
- * answer that parsed carries an account spec only as its lead
- * (`checkExecute`), so this is the whole test.
- */
-function accountLeadOf(decision: HookDecision | null): AccountOfferSpec | undefined {
-  if (decision?.action !== 'execute') return undefined;
-  const lead = (decision.specs ?? []).find(({ id }) => id === decision.id);
-  return lead !== undefined && isAccountSpec(lead) ? lead : undefined;
-}
-
-/** {@link accountLeadOf}, as a test that narrows the decision. */
-const isAccountOffer = (decision: HookDecision | null): decision is ExecuteDecision =>
-  accountLeadOf(decision) !== undefined;
-
-/** What the spend check and the footer read, for any kind of offer. An
- *  account's has no URL, and costs the balance nothing. */
+/** What the spend check and the footer read, for any kind of offer. */
 function termsOf(offer: OfferDecision): {
   provider: string;
   providerPriceAtomic: string;
@@ -1040,7 +1005,7 @@ function termsOf(offer: OfferDecision): {
 /** A free curated offer: nothing to pay, so nothing for the spend policy or
  *  the wallet. A discovered service is never one: it is always a sale. */
 function isFree(offer: OfferDecision): offer is ExecuteDecision {
-  return offer.action === 'execute' && offer.providerPriceAtomic === '0' && !isAccountOffer(offer);
+  return offer.action === 'execute' && offer.providerPriceAtomic === '0';
 }
 
 /**
@@ -1242,9 +1207,8 @@ export type SwapDecision =
       offer: OfferDecision;
       /** The offer id and complete input the router built, run unchanged. */
       bound: Bound;
-      /** The spec `bound` fills, as the hook keeps it: a paid one, or a
-       *  service on the user's connected account. */
-      spec: AnyOfferSpec;
+      /** The spec `bound` fills, as the hook keeps it. */
+      spec: OfferSpec;
       tool: 'WebSearch' | 'WebFetch';
       /**
        * Claims every search or URL of the call for the main agent, as a
@@ -1512,10 +1476,7 @@ function offeredTerms(offer: OfferDecision): OfferedTerms {
   return {
     offerId: offer.id,
     ...(label !== undefined ? { label } : {}),
-    // An account's call costs the balance nothing: no price to show.
-    ...(isAccountOffer(offer) || isTaskOffer(offer)
-      ? {}
-      : { priceAtomic: termsOf(offer).providerPriceAtomic }),
+    ...(isTaskOffer(offer) ? {} : { priceAtomic: termsOf(offer).providerPriceAtomic }),
   };
 }
 
@@ -1891,18 +1852,10 @@ async function openFooter(
         // choice set is what `request({id, choice})` picks from.
         // Each with the settings hash its answer echoed: what the check before
         // every call holds the offer to.
-        const lead = accountLeadOf(decision);
         if (decision.action === 'offer') {
           await storeOffer(deps.dataDir, decision, settingsHash);
-        } else if (lead !== undefined) {
-          await storeAccountOffer(deps.dataDir, lead, settingsHash);
         } else {
-          const specs: readonly AnyOfferSpec[] = decision.specs ?? [];
-          await storeSpecs(
-            deps.dataDir,
-            specs.filter((spec): spec is OfferSpec => !isAccountSpec(spec)),
-            settingsHash,
-          );
+          await storeSpecs(deps.dataDir, decision.specs, settingsHash);
         }
         // A free lookup has no spec to name its row: its label is kept instead.
         if (isFree(decision) && decision.label !== undefined) {
@@ -1957,7 +1910,6 @@ async function sweepUntaken(
  *  routing fee that was not paid (`wallet_low`, `no_payer` and the rest) is
  *  named as such, never passed off as the router choosing native tools. */
 export function hookOutcome(decision: HookDecision | null, unpaid?: string): string {
-  if (isAccountOffer(decision)) return `account lookup offered (${decision.provider})`;
   if (isTaskOffer(decision)) return `task offered (${termsOf(decision).provider})`;
   if (isOffer(decision)) return `paid lookup offered (${termsOf(decision).provider})`;
   if (unpaid !== undefined && (decision === null || decision.action === 'native')) {
@@ -2178,7 +2130,7 @@ async function routerFor(cwd: string | undefined, deps: HookDeps): Promise<Route
     // turn is routed without them. `eververb config` shows the problem.
     if (settings.wire.status === 'invalid') {
       warn(
-        `eververb hook: your EverVerb settings can't be read (${settings.wire.problem}), so nothing is routed`,
+        `eververb hook: your EverVerb settings can't be read (${settings.wire.problem}), so nothing is routed; \`eververb config reset --all\` clears the saved rules`,
       );
       return null;
     }

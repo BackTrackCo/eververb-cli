@@ -1271,7 +1271,7 @@ describe('what the tool tells the model to send', () => {
       expect(SCOPE_RULE).not.toContain("the user's request verbatim");
       // The router quotes the fee; the only amount written here is this CLI's ceiling.
       expect(request.description).toContain(
-        'Routing fees and tool charges paid from the EverVerb balance follow the user’s spend limits. Connected-account tools bill that account’s plan. Your limits cover the total of a call, the routing fee included.',
+        'Routing fees and tool charges paid from the EverVerb balance follow the user’s spend limits. Your limits cover the total of a call, the routing fee included.',
       );
     } finally {
       await client.close();
@@ -1372,25 +1372,30 @@ describe('settings discovery and the decide form', () => {
 });
 
 /**
- * THE FRESH-SESSION ACCEPTANCE CASE FOR YOUR OWN ACCOUNTS (plan 37): a new
- * session's MCP client, before any tool description is loaded, is told where
- * the user's own accounts are connected and where balance, spend and accounts
- * are read, how long a sign-in may take, and never to ask for a key in chat;
- * and the request tool takes the account the user names.
+ * THE SERVER INSTRUCTIONS stay within the length a host keeps, since a rule
+ * past it is lost without a word, and the rule that sends a job to the user's
+ * own MCP server comes near the start.
  */
-describe('account discovery in a fresh session', () => {
-  it('names eververb connect and eververb status in the server instructions', async () => {
-    const { ACCOUNT_RULE } = await import('./mcp');
+describe('the server instructions', () => {
+  it('fit the length limit, with the rule for the user’s own MCP servers near the start', async () => {
+    const { INSTRUCTIONS, MAX_INSTRUCTIONS_CHARS, OWN_SERVER_RULE } = await import('./mcp');
+    expect(MAX_INSTRUCTIONS_CHARS).toBe(4_096);
     const server = buildRouterMcpServer({ dataDir: dir, handlerDeps: { cwd: dir } });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'fresh', version: '0.0.0' });
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
     try {
-      expect(client.getInstructions() ?? '').toContain(ACCOUNT_RULE);
+      const told = client.getInstructions() ?? '';
+      expect(told).toBe(INSTRUCTIONS);
+      expect(told.length).toBeLessThanOrEqual(MAX_INSTRUCTIONS_CHARS);
+      const at = told.indexOf(OWN_SERVER_RULE);
+      expect(at).toBeGreaterThan(-1);
+      expect(at).toBeLessThan(200);
+      expect(told).toContain('eververb status');
+      expect(told).not.toContain('eververb connect');
       const tools = await client.listTools();
       const request = tools.tools.find((t) => t.name === 'request');
-      const props = request?.inputSchema.properties as Record<string, { description?: string }>;
-      expect(props.source?.description).toContain('connected accounts');
+      expect(request?.inputSchema.properties).not.toHaveProperty('source');
     } finally {
       await client.close();
       await server.close();

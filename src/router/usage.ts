@@ -1,22 +1,14 @@
 import { CliError } from '../lib/errors';
 import { ATOMIC_RE } from '../lib/ids';
 import { toMoney } from '../lib/money';
-import { paint, sanitizeForTerminal } from '../lib/output';
+import { paint } from '../lib/output';
 import { paidLedgerPath } from '../lib/paths';
 import type { CommandContext, CommandResult } from '../context';
-import { savedAccounts } from './accounts/saved';
-import { BUILT_IN_SOURCE } from './settings-wire';
-import { readPaidRecords, type PaidRecord } from './paid';
+import { readPaidRecords } from './paid';
 
 /**
- * `eververb usage [--since 7d]`: WHAT THIS MACHINE'S LOOKUPS COST, BY DAY AND BY
- * WHO RAN THEM. EverVerb's own tools, paid from the EverVerb balance, and each of
- * the user's connected accounts, billed to that account's own plan, which
- * EverVerb neither sees nor limits. A call on an account whose charge is unknown
- * (still running, failed after the account's job started, or answered with
- * the account's own error) has its own row that says it may have charged, and
- * is never counted with the calls that billed. It reads the local ledger and
- * nothing else.
+ * `eververb usage [--since 7d]`: WHAT THIS MACHINE'S LOOKUPS COST, BY DAY, paid
+ * from the EverVerb balance. It reads the local ledger and nothing else.
  *
  * The routing fee is not in it: the ledger keeps the calls a lookup made, and
  * the fee's history lives only in today's spend window (`eververb status`), so
@@ -60,23 +52,10 @@ export function sinceWindow(
   );
 }
 
-/** Who ran a row: a connected account, by its `source`, or EverVerb's tools,
- *  which every row the balance paid is. */
-function sourceOf(record: PaidRecord): string {
-  return record.settlement === 'account' ? (record.source ?? BUILT_IN_SOURCE) : BUILT_IN_SOURCE;
-}
-
 interface Group {
   day: string;
-  source: string;
-  label: string;
-  /** Who ran it, as the human table names it: "EverVerb's tools", "fal". */
-  name: string;
   calls: number;
-  /** From the EverVerb balance; null on an account, whose plan paid. */
-  spentAtomic: bigint | null;
-  /** Calls on an account whose charge is unknown: they may have charged it. */
-  mayHaveCharged: boolean;
+  spentAtomic: bigint;
 }
 
 export async function runRouterUsage(
@@ -86,7 +65,6 @@ export async function runRouterUsage(
 ): Promise<CommandResult> {
   const now = (deps.now ?? Date.now)();
   const { from, title } = sinceWindow(opts.since, now);
-  const names = new Map((await savedAccounts(ctx.dataDir)).map(({ id, label }) => [id, label]));
   // A PAYMENT THE CHAIN SAYS WAS NEVER USED (`not_charged`, from reconcile)
   // never left the balance: it is no spending, and no call that cost anything.
   const records = (await readPaidRecords(ctx.dataDir)).filter((record) => {
@@ -101,55 +79,25 @@ export async function runRouterUsage(
   });
   const groups = new Map<string, Group>();
   for (const record of records) {
-    const source = sourceOf(record);
-    const account = record.settlement === 'account';
-    const mayHaveCharged = account && record.charge === 'unknown';
     const day = record.ts.slice(0, 10);
-    const key = `${day}\0${source}\0${mayHaveCharged ? 'maybe' : ''}`;
-    const group = groups.get(key) ?? {
-      day,
-      source,
-      label: account ? `your ${names.get(source) ?? record.provider} account` : "EverVerb's tools",
-      name: account ? (names.get(source) ?? record.provider) : "EverVerb's tools",
-      calls: 0,
-      spentAtomic: account ? null : 0n,
-      mayHaveCharged,
-    };
+    const group = groups.get(day) ?? { day, calls: 0, spentAtomic: 0n };
     group.calls += 1;
-    if (group.spentAtomic !== null) group.spentAtomic += BigInt(record.amountAtomic);
-    groups.set(key, group);
+    group.spentAtomic += BigInt(record.amountAtomic);
+    groups.set(day, group);
   }
-  const rows = [...groups.values()].sort(
-    (a, b) =>
-      b.day.localeCompare(a.day) ||
-      a.label.localeCompare(b.label) ||
-      Number(a.mayHaveCharged) - Number(b.mayHaveCharged),
-  );
-  const balanceAtomic = rows.reduce((sum, row) => sum + (row.spentAtomic ?? 0n), 0n);
-  const callsWhere = (keep: (row: Group) => boolean) =>
-    rows.filter(keep).reduce((n, r) => n + r.calls, 0);
-  const balanceCalls = callsWhere((row) => row.spentAtomic !== null);
-  const accountCalls = callsWhere((row) => row.spentAtomic === null && !row.mayHaveCharged);
-  const mayHaveChargedCalls = callsWhere((row) => row.mayHaveCharged);
+  const rows = [...groups.values()].sort((a, b) => b.day.localeCompare(a.day));
+  const balanceAtomic = rows.reduce((sum, row) => sum + row.spentAtomic, 0n);
   const data = {
     ledger: paidLedgerPath(ctx.dataDir),
     since: new Date(from).toISOString(),
     days: rows.map((row) => ({
       day: row.day,
-      source: row.source,
-      label: row.label,
       calls: row.calls,
-      ...(row.spentAtomic !== null
-        ? { spent: toMoney(row.spentAtomic.toString()) }
-        : row.mayHaveCharged
-          ? { mayHaveCharged: 'account' }
-          : { billedTo: 'account' }),
+      spent: toMoney(row.spentAtomic.toString()),
     })),
     totals: {
       balance: toMoney(balanceAtomic.toString()),
-      balanceCalls,
-      accountCalls,
-      mayHaveChargedCalls,
+      balanceCalls: records.length,
     },
   };
   return { data, humanLines: usageTable(ctx, title, rows, balanceAtomic, { from, now }) };
@@ -174,7 +122,7 @@ function shortDay(day: string, now: number): string {
   });
 }
 
-/** The days as a table: a header, one row a day and who ran it, the total. */
+/** The days as a table: a header, one row a day, the total. */
 function usageTable(
   ctx: CommandContext,
   title: string,
@@ -190,29 +138,20 @@ function usageTable(
     ];
   const shown = rows.map((row) => ({
     day: shortDay(row.day, now),
-    name: sanitizeForTerminal(row.name),
     calls: String(row.calls),
-    cost:
-      row.spentAtomic !== null
-        ? cents(row.spentAtomic)
-        : row.mayHaveCharged
-          ? 'may have charged'
-          : 'your plan',
+    cost: cents(row.spentAtomic),
   }));
   const dayWidth = Math.max(...shown.map(({ day }) => day.length));
-  const nameWidth = Math.max(...shown.map(({ name }) => name.length));
   const callsWidth = Math.max('calls'.length, ...shown.map(({ calls }) => calls.length));
-  const left = Math.max(2 + dayWidth + 3 + nameWidth, title.length);
+  const left = Math.max(2 + dayWidth, title.length);
   const line = (start: string, calls: string, cost: string) =>
     `${start.padEnd(left)}  ${calls.padStart(callsWidth)}    ${cost}`;
   const total = cents(balanceAtomic);
   const width = Math.max(...shown.map(({ cost }) => cost.length), total.length, 'cost'.length);
   return [
     line(title, 'calls', 'cost'),
-    ...shown.map(({ day, name, calls, cost }) =>
-      line(`  ${day.padEnd(dayWidth)}   ${name.padEnd(nameWidth)}`, calls, cost),
-    ),
-    `  ${'─'.repeat(left - 2 + 2 + callsWidth + 4 + width)}`,
+    ...shown.map(({ day, calls, cost }) => line(`  ${day}`, calls, cost)),
+    `  ${'─'.repeat(left + callsWidth + 4 + width)}`,
     `${line('  Total', '', total)}  from your EverVerb balance`,
     paint(
       ctx.io,

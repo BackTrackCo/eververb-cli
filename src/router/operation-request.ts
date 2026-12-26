@@ -4,7 +4,6 @@ import {
   NO_PAYER,
   readDecision,
   requestDecision,
-  requestRefused,
   ROUTE_PAID_PATH,
   ROUTER_PATH,
   RouteSkipped,
@@ -98,24 +97,6 @@ export async function requestOffer(
   return kind === 'hook'
     ? requestDecision('hook', { packet: request.packet as Packet, ...sessionOf(request) }, deps)
     : requestDecision('tool', { query: request.query as string, ...idOf(request) }, deps);
-}
-
-/** `{refused}`, free first, with the same fall back. */
-export async function requestRefusedOffer(
-  refused: string,
-  deps: DecisionDeps,
-  now: number,
-): Promise<DecisionOutcome<ToolResponse>> {
-  if (!(await routerPredatesOperations(deps.ctx.dataDir, deps.baseUrl, now))) {
-    const free = await requestRefused(refused, { ...withoutRoute(deps), free: true });
-    if (free.status !== 'decided' || !isFeeRequired(free.decision.decision)) return free;
-    await writeRouterMemo(deps.ctx.dataDir, 'operation-absent', deps.baseUrl, {
-      now,
-      ttlMs: OPERATION_ABSENT_MS,
-      detail: 'the free route answered fee_required',
-    });
-  }
-  return requestRefused(refused, deps);
 }
 
 function withoutRoute(deps: DecisionDeps): DecisionDeps {

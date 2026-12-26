@@ -149,7 +149,7 @@ interface SavedOffer extends Stamp {
 export interface OfferedTerms {
   offerId?: string;
   label?: string;
-  /** Absent for an offer on the user's own account, which their plan pays. */
+  /** Absent for a free offer of tasks, whose run is priced when it is made. */
   priceAtomic?: string;
   swap?: true;
 }

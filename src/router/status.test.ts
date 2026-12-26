@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,8 +10,8 @@ import { runRouterStatus } from './status';
  * `eververb status`: WHETHER EVERVERB IS ON, THEN THE FOUR THINGS A USER SEES.
  * The balance (below the per-call limit it is low and names the fund
  * command, a read the RPC did not answer says so, and no wallet means no row
- * and no read), today's spend against the daily limit, the connected
- * accounts, and the settings in a few words. The chain is a seam here;
+ * and no read), today's spend against the daily limit,
+ * and the settings in a few words. The chain is a seam here;
  * nothing goes on the network.
  */
 
@@ -48,7 +48,6 @@ describe('status, the balance line', () => {
       '',
       'Balance $5.00',
       'Today $0.00 of $5.00 · up to $1.00 a call',
-      'Accounts none yet eververb connect fal',
       "Settings EverVerb's defaults eververb config",
     ]);
     expect(result.data).toMatchObject({ enabled: true, wallet: { address: ADDRESS } });
@@ -110,7 +109,6 @@ describe('status, the balance line', () => {
       '',
       'Balance $5.00',
       'Today $0.00 of $5.00 · up to $1.00 a call',
-      'Accounts none yet eververb connect fal',
       "Settings EverVerb's defaults eververb config",
     ]);
     expect(result.data).toMatchObject({
@@ -173,72 +171,42 @@ describe('status, the balance line', () => {
   });
 });
 
-describe('status, accounts and settings', () => {
+describe('status, settings', () => {
   async function save(router: Record<string, unknown>): Promise<void> {
     await writeFile(join(dir, 'config.json'), JSON.stringify({ router }));
   }
 
-  it('names each connected account and what one needs, and the settings in a few words', async () => {
+  it('says the settings in a few words, and ignores the accounts an older version saved', async () => {
+    await save({
+      policy: { version: 1, block: [{ kind: 'provider', id: 'exa' }] },
+      sources: [{ id: 'apify', label: 'Apify', mcpUrl: 'https://mcp.apify.com', signIn: 'oauth' }],
+    });
+    await writeFile(
+      join(dir, 'router-identities.json'),
+      await readFile(new URL('./fixtures/wire-identities.json', import.meta.url), 'utf8'),
+    );
+    const result = await status(5_000_000n);
+    expect(lines(result)).toContain('Settings Exa blocked');
+    expect(JSON.stringify(result.humanLines)).not.toMatch(/x402|USDC|wallet|source|apify/i);
+    expect(result.data).toMatchObject({
+      settings: { phrases: ['never offer Exa unless asked'] },
+    });
+    expect(result.data).not.toHaveProperty('accounts');
+  });
+
+  it('says the settings cannot be read while a preference names an account', async () => {
     await save({
       policy: {
         version: 1,
-        block: [{ kind: 'provider', id: 'firecrawl' }],
         prefer: [{ scope: { kind: 'global' }, targets: [{ kind: 'source', id: 'apify' }] }],
       },
-      sources: [
-        {
-          id: 'apify',
-          label: 'Apify',
-          mcpUrl: 'https://mcp.apify.com',
-          signIn: 'oauth',
-          mapped: true,
-        },
-        {
-          id: 'fal',
-          label: 'fal',
-          mcpUrl: 'https://mcp.fal.ai/mcp-relay',
-          signIn: 'key',
-          mapped: true,
-          onRefusal: 'tenjin',
-        },
-      ],
     });
-    const { fakeKeychain } = await import('./accounts/test-support');
-    const { writeVault } = await import('./accounts/vault');
-    await writeVault(
-      'apify',
-      'Apify',
-      {
-        kind: 'oauth',
-        mcpUrl: 'https://mcp.apify.com',
-        connectedAt: '2026-11-11T10:00:00.000Z',
-        state: 'ok',
-        missingTools: [],
-      },
-      { apiKey: 'apify-test' },
-      { dataDir: dir, platform: 'darwin', exec: fakeKeychain().exec },
+    expect(lines(await status(5_000_000n))).toEqual(
+      expect.arrayContaining([
+        "Settings can't be read",
+        "! Your settings can't be read, so EverVerb won't route: eververb config shows why",
+      ]),
     );
-    const { readFileSync } = await import('node:fs');
-    await writeFile(
-      join(dir, 'router-identities.json'),
-      readFileSync(new URL('./fixtures/wire-identities-mcp.json', import.meta.url), 'utf8'),
-    );
-    const result = await status(5_000_000n);
-    const shown = lines(result);
-    expect(shown).toContain('Accounts Apify ✓ · fal ! not signed in here');
-    expect(shown).toContain('Settings Firecrawl blocked · Apify first');
-    expect(shown.at(-1)).toBe("! fal isn't signed in on this machine: eververb connect fal");
-    expect(JSON.stringify(result.humanLines)).not.toMatch(/x402|USDC|wallet|source/i);
-    // The phrases `--json` carries are its own, unchanged.
-    expect(result.data).toMatchObject({
-      settings: { phrases: ['never offer Firecrawl unless asked', 'your Apify first'] },
-    });
-    expect(result.data).toMatchObject({
-      accounts: [
-        { id: 'apify', preferred: true, signIn: 'ok' },
-        { id: 'fal', preferred: false, signIn: 'signed_out', onRefusal: 'tenjin' },
-      ],
-    });
   });
 
   it('says when EverVerb is paused, and the command that turns it back on', async () => {

@@ -133,19 +133,17 @@ A new chat does not reset the daily budget. Set any non-negative per-call USD li
 | --------------------------- | --------------------------------------------------- |
 | `eververb fund 5`           | Add $5 in your browser, and watch it land           |
 | `eververb balance`          | Your balance and limits                             |
-| `eververb status`           | On or paused, balance, accounts and settings        |
+| `eververb status`           | On or paused, balance and settings                  |
 | `eververb usage`            | What lookups cost, by day                           |
 | `eververb config`           | Your rules: block, prefer or limit tools            |
 | `eververb config names exa` | Every name a rule can use, such as Exa              |
-| `eververb connect apify`    | Use your own Apify, fal, Firecrawl or Exa account   |
-| `eververb disconnect apify` | Forget a connected account here                     |
 | `eververb doctor`           | Check setup and payment readiness                   |
 | `eververb update`           | Update EverVerb                                     |
 | `eververb uninstall`        | Remove EverVerb from your agent; your balance stays |
 
 `eververb fund --usdc` shows the address to send USDC to from a crypto wallet instead. `eververb wallet fund` and `eververb wallet balance` still work. Have a code? Run `eververb fund` and enter it under **Have a code?** on the page.
 
-Calls on your own account bill its plan, not your EverVerb balance. [Your own accounts →](./docs/agent-permissions.md#your-own-accounts)
+Already pay for a provider? Add your provider's MCP server in your assistant. Its calls use your provider plan. [Your own provider plans →](./docs/agent-permissions.md#your-own-provider-plans)
 
 ## Privacy and help
 

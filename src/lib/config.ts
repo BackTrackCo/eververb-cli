@@ -6,12 +6,9 @@ import { PRODUCTION_ORIGIN } from './production-origin';
 import { configPath } from './paths';
 import { DEFAULT_RPC_URL } from './usdc-balance';
 import {
-  BUILT_IN_SOURCE,
   REPLACEMENT_MODES,
   ReplacementProvidersSchema,
-  SETTINGS_LIMITS,
   SavedPolicySchema,
-  TargetIdSchema,
   type ReplacementMode,
   type SavedPolicy,
   type Target,
@@ -50,31 +47,6 @@ const RouterGlobalSchema = RouterLayerSchema.extend({ improve: z.boolean().optio
 const RouterConfigSchema = RouterGlobalSchema.required();
 
 /**
- * ONE SAVED ACCOUNT DESCRIPTOR (`router.sources`, plan 37): a safe id, and
- * whatever else `eververb connect` wrote beside it (its name, its server, how
- * it signs in), read leniently by `accounts/saved.ts`. Never a credential: a
- * descriptor alone connects nothing, and whether an account is connected is
- * this machine's own state, its vault (`accounts/presence.ts`). User scope,
- * like the rules.
- */
-export const SourceDescriptorSchema = z.looseObject({ id: TargetIdSchema });
-export type SourceDescriptor = z.infer<typeof SourceDescriptorSchema>;
-
-const SourcesSchema = z
-  .array(SourceDescriptorSchema)
-  .max(SETTINGS_LIMITS.sources)
-  .superRefine((sources, ctx) => {
-    const seen = new Set<string>();
-    sources.forEach(({ id }, at) => {
-      if (id === BUILT_IN_SOURCE)
-        ctx.addIssue({ code: 'custom', path: [at, 'id'], message: `${id} is built in` });
-      if (seen.has(id))
-        ctx.addIssue({ code: 'custom', path: [at, 'id'], message: 'an account is saved twice' });
-      seen.add(id);
-    });
-  });
-
-/**
  * The global file's personal router keys, read one by one and never through
  * {@link RawConfigSchema}: a hand edit this build cannot read fails only what
  * reads rules (fail closed), while `eververb config`, pause and reset keep
@@ -87,9 +59,6 @@ export interface PersonalRouter {
     | { status: 'invalid'; problem: string };
   /** An unreadable mode or scope reads as off: never on by accident. */
   nativeReplacement: { mode: ReplacementMode; providers?: Target[]; problem?: string };
-  /** The saved account descriptors. A list this build cannot read is
-   *  `invalid`: no account is named to the router from it (fail closed). */
-  sources: { status: 'ok'; saved: SourceDescriptor[] } | { status: 'invalid'; problem: string };
 }
 
 function firstProblem(key: string, error: z.ZodError): string {
@@ -108,7 +77,6 @@ export function readPersonalRouter(router: unknown): PersonalRouter {
   const providers = ReplacementProvidersSchema.optional().safeParse(
     block.nativeReplacementProviders,
   );
-  const sources = SourcesSchema.optional().safeParse(block.sources);
   const problem = !mode.success
     ? firstProblem('router.nativeReplacement', mode.error)
     : !providers.success
@@ -128,42 +96,7 @@ export function readPersonalRouter(router: unknown): PersonalRouter {
             mode: mode.data ?? 'off',
             ...(providers.data !== undefined ? { providers: providers.data } : {}),
           },
-    sources: sources.success
-      ? { status: 'ok', saved: sources.data ?? [] }
-      : { status: 'invalid', problem: firstProblem('router.sources', sources.error) },
   };
-}
-
-/** The saved account descriptors in a router block, or a refusal when the
- *  saved list can't be read: nothing is changed on a list this build can't
- *  read. */
-export function savedDescriptors(router: unknown): SourceDescriptor[] {
-  const sources = readPersonalRouter(router).sources;
-  if (sources.status === 'invalid') {
-    throw new CliError(
-      'CONFIG_INVALID',
-      `Your saved accounts can't be read (${sources.problem}), so nothing was changed.`,
-      { fix: 'Fix or remove router.sources in your EverVerb config, then run the command again.' },
-    );
-  }
-  return sources.saved;
-}
-
-/**
- * `existing` with its saved account descriptors replaced by what `edit` makes
- * of them, the key dropped once none is left. Read through
- * {@link readPersonalRouter}, so a list this build can't read is refused, as
- * {@link savedDescriptors} refuses it, and never edited as if it were empty.
- */
-export function editSources(
-  existing: PartialConfig,
-  edit: (saved: SourceDescriptor[]) => Record<string, unknown>[],
-): PartialConfig {
-  const router = { ...((existing.router ?? {}) as Record<string, unknown>) };
-  const sources = edit(savedDescriptors(router));
-  if (sources.length > 0) router.sources = sources;
-  else delete router.sources;
-  return { ...existing, router };
 }
 
 /**
@@ -306,7 +239,6 @@ export const RawConfigSchema = ConfigSchema.partial()
       policy: z.unknown().optional(),
       nativeReplacement: z.unknown().optional(),
       nativeReplacementProviders: z.unknown().optional(),
-      sources: z.unknown().optional(),
     })
       .passthrough()
       .optional(),
@@ -409,7 +341,6 @@ export const PERSONAL_ROUTER_KEYS = [
   'router.policy',
   'router.nativeReplacement',
   'router.nativeReplacementProviders',
-  'router.sources',
 ] as const;
 
 /**
@@ -423,7 +354,6 @@ export type SettingScope = 'user' | 'machine' | 'project';
 
 export const SETTING_SCOPES = {
   'router.policy': 'user',
-  'router.sources': 'user',
   'router.nativeReplacement': 'machine',
   'router.nativeReplacementProviders': 'machine',
   'router.enabled': 'machine',
