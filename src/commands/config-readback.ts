@@ -198,11 +198,9 @@ export function blockedStillRuns(
   const sellers = labels(['seller']);
   const when = [
     ...(used.length > 0 ? [`it uses ${either.format(used)}`] : []),
-    ...(sellers.length > 0
-      ? [`${either.format(sellers)} ${sellers.length === 1 ? 'sells' : 'sell'} it`]
-      : []),
+    ...(sellers.length > 0 ? [`${either.format(sellers)} sells it`] : []),
   ];
-  return when.length > 0 ? `${STILL_RUNS} ${when.join(' or ')}.` : undefined;
+  return when.length > 0 ? `${STILL_RUNS} ${when.join(', or when ')}.` : undefined;
 }
 
 /**

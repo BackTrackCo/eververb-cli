@@ -399,7 +399,7 @@ describe('eververb config block and unblock', () => {
     expect(said).toContain(`${run} StableEnrich sells it.`);
     expect(said).toContain(`${run} it uses Exa search.`);
     expect(result.humanLines).toContain(
-      `  EverVerb won't offer them on its own. ${run} it uses Exa or Exa search or StableEnrich sells it.`,
+      `  EverVerb won't offer them on its own. ${run} it uses Exa or Exa search, or when StableEnrich sells it.`,
     );
   });
 
