@@ -868,9 +868,10 @@ async function requestTool(
     // on its way is not.
     const lasting = unpaidSentence(fresh.why, 'agent', fresh.quotedAtomic);
     if (fresh.why === TOP_UP_PENDING) {
-      return fail('native', TOP_UP_PENDING_SENTENCE, {
+      const out = fail('native', TOP_UP_PENDING_SENTENCE, {
         nextStep: 'Use your own tools for this one.',
       });
+      return { ...out, envelope: { ...out.envelope, topUpPending: true } };
     }
     return fail(
       'native',
