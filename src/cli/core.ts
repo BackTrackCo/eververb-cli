@@ -812,7 +812,7 @@ function registerConfigRules(config: Command, reg: Registration): void {
   targetOptions(addGlobalFlags(config.command('block')), all)
     .summary('never offer something on its own')
     .description(
-      'Never offer what you name on its own: a provider, seller, service, task, category or account. You or your agent can still ask for it by name.',
+      'Never offer what you name on its own: a provider, seller, service, task, category or account. A tool that you or your agent run by name still runs, also when it uses a blocked provider or service, or a blocked seller sells it.',
     )
     .addHelpText(
       'after',

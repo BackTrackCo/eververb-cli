@@ -339,7 +339,7 @@ describe('eververb config only', () => {
       'When EverVerb picks a service for Web research on its own, it picks only Exa.',
     );
     expect(data(result).explanation).toContain(
-      'Other tasks are unaffected. You or your agent can still pick any service by name.',
+      'Other tasks are unaffected. A tool that you or your agent run by name still runs, also when it uses another provider.',
     );
   });
 
@@ -378,13 +378,29 @@ describe('eververb config block and unblock', () => {
     // left inactive; the sentences above stay in --json.
     expect(result.humanLines).toEqual([
       '✓ Blocked Exa',
-      "  EverVerb won't offer its 3 tools on its own. You can still ask for one by name.",
+      "  EverVerb won't offer its 3 tools on its own. A tool that you or your agent run by name still runs, also when it uses Exa.",
       '  Undo: eververb config unblock --provider exa',
       '! This makes a saved rule inactive: Exa first for web research',
     ]);
     // Nothing changed: one line, and nothing to undo.
     const again = await runConfigBlock({ provider: ['exa'] }, ctx(), online());
     expect(again.humanLines).toEqual(['Exa was already blocked.']);
+  });
+
+  it('says of a provider, seller or service block that a tool run by name still runs', async () => {
+    const result = await runConfigBlock(
+      { provider: ['exa'], seller: ['stableenrich'], service: ['exa-search'] },
+      ctx(),
+      online(),
+    );
+    const run = 'A tool that you or your agent run by name still runs, also when';
+    const said = String(data(result).explanation);
+    expect(said).toContain(`${run} it uses Exa.`);
+    expect(said).toContain(`${run} StableEnrich sells it.`);
+    expect(said).toContain(`${run} it uses Exa search.`);
+    expect(result.humanLines).toContain(
+      `  EverVerb won't offer them on its own. ${run} it uses Exa or Exa search or StableEnrich sells it.`,
+    );
   });
 
   it('unblocks by name with no network, and removes nothing else', async () => {
