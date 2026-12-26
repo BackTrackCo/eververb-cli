@@ -617,8 +617,9 @@ export async function runOperation(
       [call.operation],
       deps,
       footer,
+      route,
       approved !== undefined,
-      serviceSlot.amountAtomic,
+      caps.fee + serviceSlot.amountAtomic,
     );
     if ('stop' in answered) return answered.stop;
     const { served, settingsHash, resent } = answered;
@@ -728,8 +729,9 @@ async function runAnswer(
   operations: readonly string[],
   deps: RequestToolDeps,
   footer: LookupFooter,
+  route: DecisionRoute | undefined,
   approved: boolean,
-  /** The most the services of this call can cost, atomic. */
+  /** The most this run can cost, its routing fee included, atomic. */
   needs: bigint,
 ): Promise<
   | { stop: RequestToolResult }
@@ -738,9 +740,11 @@ async function runAnswer(
   if (asked.status === 'skipped') {
     await footer.done('native');
     if (asked.why === DEADLINE_AFTER_PAYMENT_SENT) {
+      // Only a fee paid from the wallet has a record to point at.
+      const where = route?.listed?.() === true ? ' "eververb payments" shows it.' : '';
       const sent = fail(
         'native',
-        'A routing payment went out, and this call ran out of time before its answer. EverVerb lets it finish so it is recorded; no service was paid.',
+        `A routing payment went out, and no answer confirmed it before this call ended. No service was paid.${where}`,
         { nextStep: 'Use your own tools for this one.' },
       );
       return { stop: { ...sent, envelope: { ...sent.envelope, routingPaymentSent: true } } };
@@ -758,7 +762,7 @@ async function runAnswer(
     // A SHORT WALLET leads with what the run needs and the fund step.
     const lasting =
       asked.why === 'wallet_low'
-        ? `This ${label} run needs up to ${usd(needs)} for its service, more than your EverVerb balance. Ask the person once to add funds; on yes, run \`${fundForCommand(label, needs)}\`.`
+        ? `This ${label} run needs up to ${usd(needs)} for its service and routing fee, more than your EverVerb balance. Ask the person once to add funds; on yes, run \`${fundForCommand(label, needs)}\`.`
         : unpaidSentence(asked.why, 'agent', asked.quotedAtomic);
     const used = approved ? ' The approval is used, so a new call asks again.' : '';
     // A FEE PAYMENT THAT LEFT WITH NO ANSWER is not "nothing was routed".
@@ -1646,8 +1650,9 @@ export async function runOperationSet(
       [...new Set(wanted.map(({ operation }) => operation))],
       deps,
       footer,
+      route,
       approved !== undefined,
-      serviceTotal,
+      caps.fee + serviceTotal,
     );
     if ('stop' in answered) return answered.stop;
     const { served, settingsHash, resent } = answered;

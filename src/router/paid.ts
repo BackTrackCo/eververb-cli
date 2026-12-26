@@ -13,12 +13,14 @@ import { downloadsDir, paidLedgerPath } from '../lib/paths';
 import { mask } from '../lib/redact';
 import { USDC_ADDRESS } from '../lib/usdc-balance';
 import { releaseUnchargedExposure } from '../lib/wallet/spend';
+import { ROUTING_FEE_KEY } from './fee';
 
 /**
  * WHAT A PAID ROUTER CALL BOUGHT, KEPT ON THIS MACHINE. One JSON line per paid
  * call in `~/.tenjin/paid/ledger.jsonl`: who was paid, for what, how much, the
  * settlement it carried and the files it saved. Every direct `eververb pay`
- * that signed is a line too, delivered or not. It is the user's own record
+ * that signed is a line too, delivered or not, and so is each routing fee paid
+ * straight from the wallet. It is the user's own record
  * and the receipt `eververb payments reconcile` resolves an unknown settlement
  * against. Nothing here can fail a lookup: every write swallows its own error.
  */
@@ -85,6 +87,9 @@ export interface PaidRecord {
    * unused; the channel's provable end resolves it ({@link resolveVoucherRow}).
    */
   voucher?: { key: string; channelId: string; maxClaimableAtomic: string };
+  /** A run's routing fee paid from the wallet: the run it paid for. Its spend
+   *  is counted under the run, not under the nonce. */
+  routingFee?: { run: string };
   /** `unknown`: a call on the user's own account that may have billed it,
    *  with no result to show it did: still running, failed after the
    *  account's job started, or answered with the account's own error. Usage
@@ -167,6 +172,25 @@ export async function updatePaidRecord(
     });
   } catch {
     // The record is the user's convenience; the lookup already happened.
+  }
+}
+
+/** The row of a payment that never left this machine, taken out again. Never throws. */
+export async function dropPaidRecord(dataDir: string, nonce: string): Promise<void> {
+  try {
+    const path = paidLedgerPath(dataDir);
+    const key = nonce.toLowerCase();
+    await withFileLock(`${path}.lock`, async () => {
+      const current = parseLedger(await readFile(path, 'utf8').catch(() => ''));
+      const lines = current
+        .filter(({ record }) => record?.authorization?.nonce.toLowerCase() !== key)
+        .map(({ line }) => line);
+      if (lines.length < current.length) {
+        await writeFileAtomic(path, lines.map((line) => `${line}\n`).join(''), { mode: 0o600 });
+      }
+    });
+  } catch {
+    // The row stays `unknown`, and reconcile settles it.
   }
 }
 
@@ -407,14 +431,23 @@ export async function reconcilePayments(
     if (used !== null) answers.set(record.authorization!.nonce, used ? 'settled' : 'not_charged');
   }
   // NOT CHARGED GIVES THE DAILY BUDGET BACK FIRST: exactly that payment's
-  // exposure, by its nonce, while it is still inside the window that counted
-  // it. Only then is the record marked; a release that could not be written
-  // leaves it unknown, and the next pass asks again. A second release of the
-  // same nonce finds nothing, so a retry never gives back twice.
+  // exposure, by its nonce (a routing fee's by its run), while it is still
+  // inside the window that counted it. Only then is the record marked; a
+  // release that could not be written leaves it unknown, and the next pass asks
+  // again. A second release of the same nonce finds nothing, so a retry never
+  // gives back twice.
   let releasedAtomic = 0n;
+  // A routing fee is counted under its run, whatever scheme paid it.
+  const countedAs = new Map(
+    due.map(({ record }) => {
+      const nonce = record.authorization!.nonce;
+      const run = record.routingFee?.run;
+      return [nonce, run === undefined ? nonce : `${ROUTING_FEE_KEY}${run}`];
+    }),
+  );
   for (const [nonce, answer] of [...answers]) {
     if (answer !== 'not_charged') continue;
-    const released = await releaseUnchargedExposure(dataDir, nonce, {
+    const released = await releaseUnchargedExposure(dataDir, countedAs.get(nonce)!, {
       ...(opts.now !== undefined ? { now: opts.now } : {}),
     });
     if (released === null) answers.delete(nonce);
@@ -496,7 +529,8 @@ export async function walletPaidHost(
   let payerUnknown = false;
   for (const record of await readPaidRecords(dataDir)) {
     if (record.settlement === 'not_charged' || record.settlement === 'account') continue;
-    if (hostOf(record.url) !== host) continue;
+    // A routing fee is paid to the router, not to a seller.
+    if (record.routingFee !== undefined || hostOf(record.url) !== host) continue;
     const payer = payerOf(record);
     if (payer === undefined) payerUnknown = true;
     else if (payer.toLowerCase() === from) return 'paid';

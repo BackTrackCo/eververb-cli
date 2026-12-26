@@ -3,10 +3,16 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { encodePaymentResponseHeader } from '@x402/core/http';
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { testWalletProvider, buildPaymentRequired } from '../lib/read-test-utils';
 import { httpRequest } from '../lib/http';
 import { resolveSpendAuthorizer } from '../lib/wallet';
+import { readSpendSummary } from '../lib/wallet/spend';
+import { FakeRouter, payerDeps } from './fee-test-utils';
+import { readPaidRecords } from './paid';
+import { RoutingPayer } from './routing-payer';
 import { createQuote, readQuote } from '../lib/spend-quotes';
 import type { CommandContext } from '../context';
 import {
@@ -295,7 +301,9 @@ class Stub {
             run,
             operation: String(body?.operation ?? OP),
             expiresAt,
-            routingFeeAtomic: String(250 * members.length),
+            routingFeeAtomic: String(
+              BigInt(this.answer.runFeeAtomic ?? '250') * BigInt(members.length),
+            ),
             calls: members.map((m, i) => ({
               ...(m.key !== undefined ? { key: m.key } : {}),
               label: `member ${i}`,
@@ -821,10 +829,12 @@ describe('a run its wallet could not pay for', () => {
     const stopped = await runRequestTool({ operation: OP, input: INPUT }, d);
     const quote = stopped.envelope.quote as { id: string; total: string; what: string };
     const approval = { quote: quote.id, total: quote.total, what: quote.what };
-    expect((await runApproveTool(approval, d)).envelope).toMatchObject({
-      status: 'native',
-      quote: { id: quote.id },
-    });
+    const stoppedShort = (await runApproveTool(approval, d)).envelope;
+    expect(stoppedShort).toMatchObject({ status: 'native', quote: { id: quote.id } });
+    // The wallet may lack only the routing fee, so the ask names the total.
+    expect(stoppedShort.nextStep).toContain(
+      `costs ${quote.total}, more than your EverVerb balance`,
+    );
     expect((await readQuote(dir, quote.id))?.usedAt).toBeUndefined();
     short = false;
     expect((await runApproveTool(approval, d)).envelope).toMatchObject({ status: 'fulfilled' });
@@ -2137,6 +2147,144 @@ describe("the router's real answers", () => {
     expect(stopped.envelope.status).not.toBe('fulfilled');
     expect(stopped.summary).toContain('Read the operation again');
     expect(stub.totalSignatures()).toBe(0);
+  });
+});
+
+describe('an operation run whose routing fee is an `exact` payment', () => {
+  const wallet = privateKeyToAccount(generatePrivateKey());
+
+  /** `stub`, its paid route asking one `exact` payment of $0.05, paid by a real payer. */
+  function exactRun(lose = false, takes = 1, walletAtomic?: bigint) {
+    const fake = new FakeRouter({ amount: String(50_000 * takes), exact: true });
+    if (walletAtomic !== undefined) fake.walletAtomic = walletAtomic;
+    const set = takes > 1 ? { set: [{ spec: SPEC_A() }] } : {};
+    const stub = new Stub({ lead: SPEC_A(), runFeeAtomic: '50000', ...set }, [A]);
+    /** The paid records on disk as each signed request arrives. */
+    const listed: unknown[] = [];
+    stub.answer.operationsById = {
+      [OP]: { ...OPERATION, price: { ...OPERATION.price, feeAtomic: '50000' } },
+    };
+    const inner = stub.fetch;
+    let signed = 0;
+    stub.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(input) !== `${ROUTER}${ROUTE_PAID_PATH}`) return inner(input, init);
+      // An unsigned second ask finds the settlement still open.
+      if (lose && signed > 0) return new Response('{}', { status: 503 });
+      if (!new Headers(init?.headers).has('payment-signature')) return fake.fetch(input, init);
+      signed += 1;
+      listed.push(await readPaidRecords(dir));
+      if (lose) throw new TypeError('fetch failed');
+      if (fake.settlementPending !== null) return fake.fetch(input, init);
+      const answer = await inner(input, init);
+      const headers = new Headers(answer.headers);
+      headers.set(
+        'PAYMENT-RESPONSE',
+        encodePaymentResponseHeader({
+          success: true,
+          transaction: `0x${'ab'.repeat(32)}`,
+          network: 'eip155:84532',
+        }),
+      );
+      return new Response(await answer.text(), { status: answer.status, headers });
+    }) as typeof fetch;
+    const payer = new RoutingPayer(payerDeps(fake, dir, wallet));
+    const d = {
+      ...deps(stub),
+      route: (...args: Parameters<NonNullable<RequestToolDeps['route']>>) =>
+        payer.routeFor(...args),
+    };
+    return { fake, stub, payer, d, listed, signed: () => signed };
+  }
+
+  it('pays the fee of a set once, listed before it is sent', async () => {
+    const { payer, d, listed, signed } = exactRun(false, 2);
+    const result = await runRequestTool({ operation: OP, count: 2, input: INPUT }, d);
+    await payer.idle();
+    expect(result.envelope).toMatchObject({
+      status: 'fulfilled',
+      receipt: { routingFee: { amount: '$0.1', paid: true } },
+    });
+    expect(signed()).toBe(1);
+    expect(listed).toMatchObject([[{ capabilityId: 'routing-fee', settlement: 'unknown' }]]);
+    expect((await readSpendSummary(dir))?.committedAtomic).toBe('110000');
+  });
+
+  it('signs one fee for a set whose answer is lost', async () => {
+    const { stub, payer, d, signed } = exactRun(true, 2);
+    const result = await runRequestTool({ operation: OP, count: 2, input: INPUT }, d);
+    await payer.idle();
+    expect(result.envelope).toMatchObject({ status: 'native', routingPaymentSent: true });
+    expect(signed()).toBe(1);
+    expect(stub.totalSignatures()).toBe(0);
+    expect((await readSpendSummary(dir))?.committedAtomic).toBe('100000');
+  });
+
+  it('asks for the whole run when the wallet covers only the service', async () => {
+    const { stub, payer, d, signed } = exactRun(false, 1, 20_000n);
+    const result = await runRequestTool({ operation: OP, input: INPUT }, d);
+    await payer.idle();
+    expect(result.summary).toContain(
+      'This X post search run needs up to $0.0555 for its service and routing fee, more than your EverVerb balance. Ask the person once to add funds; on yes, run `eververb fund 5 --for "X post search" --price 0.0555`.',
+    );
+    expect(signed()).toBe(0);
+    expect(stub.totalSignatures()).toBe(0);
+  });
+
+  it('pays the fee once from the wallet and counts it with the service', async () => {
+    const { payer, d, signed } = exactRun();
+    const result = await runRequestTool({ operation: OP, input: INPUT }, d);
+    await payer.idle();
+    expect(result.envelope).toMatchObject({
+      status: 'fulfilled',
+      receipt: {
+        routingFee: { amount: '$0.05', paid: true },
+        service: { state: 'paid', amount: '$0.005' },
+      },
+    });
+    expect(signed()).toBe(1);
+    expect((await readSpendSummary(dir))?.committedAtomic).toBe('55000');
+  });
+
+  it.each(['landed', 'in_flight'] as const)(
+    'pays one fee per run when the receipt is late (%s)',
+    async (when) => {
+      const { fake, stub, payer, d, signed } = exactRun();
+      fake.settlementPending = when;
+      const run = () => runRequestTool({ operation: OP, input: INPUT }, d);
+      const first = await run();
+      await payer.idle();
+      expect(first.envelope).toMatchObject({ status: 'native', routingPaymentSent: true });
+      expect(first.envelope.reason).toBe(
+        'A routing payment went out, and no answer confirmed it before this call ended. No service was paid. "eververb payments" shows it.',
+      );
+      // The one re-send of the run signs and sends nothing.
+      expect(signed()).toBe(1);
+      expect((await readSpendSummary(dir))?.committedAtomic).toBe('50000');
+      expect(await readPaidRecords(dir)).toMatchObject([{ settlement: 'unknown' }]);
+      // Another call is a new run, with its own fee.
+      await run();
+      await payer.idle();
+      expect(signed()).toBe(2);
+      expect(new Set(fake.nonces).size).toBe(2);
+      expect((await readSpendSummary(dir))?.committedAtomic).toBe('100000');
+      expect(stub.totalSignatures()).toBe(0);
+    },
+  );
+
+  it('says a payment went out, and where it is listed, when no answer confirms it', async () => {
+    const { stub, payer, d, signed } = exactRun(true);
+    const result = await runRequestTool({ operation: OP, input: INPUT }, d);
+    await payer.idle();
+    expect(result.envelope).toMatchObject({ status: 'native', routingPaymentSent: true });
+    expect(result.envelope.reason).toBe(
+      'A routing payment went out, and no answer confirmed it before this call ended. No service was paid. "eververb payments" shows it.',
+    );
+    expect(signed()).toBe(1);
+    expect(stub.totalSignatures()).toBe(0);
+    expect((await readSpendSummary(dir))?.committedAtomic).toBe('50000');
+    expect(await readPaidRecords(dir)).toMatchObject([
+      { capabilityId: 'routing-fee', settlement: 'unknown', sent: OP },
+    ]);
   });
 });
 

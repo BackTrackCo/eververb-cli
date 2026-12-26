@@ -93,6 +93,8 @@ export async function runRouterUsage(
     const at = Date.parse(record.ts);
     return (
       record.settlement !== 'not_charged' &&
+      // A routing fee is no call of a tool.
+      record.routingFee === undefined &&
       Number.isFinite(at) &&
       at >= from &&
       at <= now &&

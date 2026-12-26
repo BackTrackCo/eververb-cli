@@ -9,7 +9,13 @@ import type { SpendPolicy } from '../lib/policy';
 import { readSpendSummary } from '../lib/wallet/spend';
 import { FEE_ABOVE_CEILING } from './fee';
 import { FakeRouter, TEST_POLICY, payerDeps } from './fee-test-utils';
-import { ROUTE_PAID_PATH, RouteSkipped, TOP_UP_PENDING } from './decision';
+import {
+  DEADLINE_AFTER_PAYMENT_SENT,
+  ROUTE_PAID_PATH,
+  RouteSkipped,
+  TOP_UP_PENDING,
+} from './decision';
+import { readPaidRecords } from './paid';
 import { LocalSendBlocked, RoutingPayer } from './routing-payer';
 
 /** An operation's own quote binds the payer even when the configured limit is higher. */
@@ -509,6 +515,77 @@ describe('a top-up whose receipt is late', () => {
     const sent = fake.paidRequests();
     expect(await pay(payer, fake, 'run-1')).toBe('chain_unreadable');
     expect(fake.paidRequests()).toBe(sent);
+    expect(fake.deposits).toBe(1);
+  });
+});
+
+describe('a top-up out, or an `exact` fee whose receipt is late', () => {
+  const FEE = 50_000n;
+  const DAY = { ...TEST_POLICY, sessionBudgetAtomic: 1_000_000n };
+  const exactRouter = () => new FakeRouter({ amount: FEE.toString(), exact: true });
+  const why = (work: Promise<unknown>) =>
+    work.then(
+      () => 'paid',
+      (err: unknown) => (err as RouteSkipped).why,
+    );
+
+  it.each(['landed', 'in_flight'] as const)(
+    'signs one fee for the run, counted once and listed unconfirmed (%s)',
+    async (when) => {
+      const fake = exactRouter();
+      fake.settlementPending = when;
+      const payer = new RoutingPayer(payerDeps(fake, dir, wallet, { policy: async () => DAY }));
+      const route = runRoute(payer, FEE);
+      expect(await why(send(route, fake))).toBe(DEADLINE_AFTER_PAYMENT_SENT);
+      const asked = fake.log.length;
+      expect(await why(send(route, fake))).toBe(DEADLINE_AFTER_PAYMENT_SENT);
+      await payer.idle();
+      expect(fake.nonces).toHaveLength(1);
+      expect(fake.log).toHaveLength(asked);
+      expect(await counted()).toBe(FEE.toString());
+      expect(await readPaidRecords(dir)).toMatchObject([{ settlement: 'unknown' }]);
+    },
+  );
+
+  it('pays an `exact` fee while a top-up is out, with no chain read', async () => {
+    const batch = new FakeRouter({ amount: '750' });
+    batch.settlementPending = 'in_flight';
+    let reads = 0;
+    const payer = new RoutingPayer(
+      payerDeps(batch, dir, wallet, {
+        policy: async () => DAY,
+        readContract: (async (args: Parameters<FakeRouter['readContract']>[0]) => {
+          reads += 1;
+          return batch.readContract(args);
+        }) as never,
+      }),
+    );
+    expect(await why(send(runRoute(payer, 750n, { run: 'run-0' }), batch))).toBe(TOP_UP_PENDING);
+    await payer.idle();
+    expect(reads).toBeGreaterThan(0);
+    reads = 0;
+    const exact = exactRouter();
+    expect(await why(send(runRoute(payer, FEE), exact))).toBe('paid');
+    await payer.idle();
+    expect(exact.nonces).toHaveLength(1);
+    expect(reads).toBe(0);
+  });
+
+  it('backs no later top-up off for one that may still land', async () => {
+    const fake = new FakeRouter({ amount: '750' });
+    fake.settlementPending = 'in_flight';
+    let now = 1_800_000_000_000;
+    const payer = new RoutingPayer(
+      payerDeps(fake, dir, wallet, { policy: async () => DAY, now: () => now }),
+    );
+    await payer.prewarm();
+    await payer.topUpIfLow(BASE);
+    await payer.idle();
+    fake.settlementPending = null;
+    // Past the authorization's 20 seconds, inside the first 30 of a backoff.
+    now += 25_000;
+    await payer.topUpIfLow(BASE);
+    await payer.idle();
     expect(fake.deposits).toBe(1);
   });
 });
