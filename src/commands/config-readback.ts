@@ -180,8 +180,27 @@ function coversLine(services: readonly { label: string }[]): string {
 export const TENJIN_TOOLS_OFF =
   "EverVerb won't offer its own tools on its own any more, free ones like the docs lookup included. Your agent uses its own tools instead. You or your agent can still pick one of EverVerb's tools by name.";
 
-/** Said with every block: it stops EverVerb's own picks, never a call by name. */
+/** Said with a task block: it stops EverVerb's own picks, never a call by name. */
 const BY_NAME = 'You or your agent can still pick it by name.';
+
+/** A call by name, as a rule about who serves or sells a tool has to say it. */
+const STILL_RUNS = 'A tool that you or your agent run by name still runs, also when';
+
+/** What a provider, seller or service block says of a call by name; none of those, nothing. */
+export function blockedStillRuns(
+  targets: readonly Target[],
+  identities: Identities | undefined,
+): string | undefined {
+  const labels = (kinds: readonly TargetKind[]) =>
+    targets.filter(({ kind }) => kinds.includes(kind)).map((target) => labelOf(target, identities));
+  const used = labels(['provider', 'service']);
+  const sellers = labels(['seller']);
+  const when = [
+    ...(used.length > 0 ? [`it uses ${either.format(used)}`] : []),
+    ...(sellers.length > 0 ? [`${either.format(sellers)} sells it`] : []),
+  ];
+  return when.length > 0 ? `${STILL_RUNS} ${when.join(', or when ')}.` : undefined;
+}
 
 /** A BLOCK IN THE USER'S WORDS. */
 export function describeBlock(target: Target, identities: Identities | undefined): RuleReadback {
@@ -198,13 +217,13 @@ export function describeBlock(target: Target, identities: Identities | undefined
       text = `EverVerb won't offer ${label} on its own, whichever service could do it. ${BY_NAME} Your agent's own tools are outside this setting.`;
       break;
     case 'provider':
-      text = `EverVerb won't offer ${label} on its own, including reviewed reseller routes identified as using it.${coversLine(services)} A service whose provider EverVerb can't confirm is left out of its own picks too. You or your agent can still pick one by name.`;
+      text = `EverVerb won't offer ${label} on its own, including reviewed reseller routes identified as using it.${coversLine(services)} A service whose provider EverVerb can't confirm is left out of its own picks too. ${blockedStillRuns([target], identities)}`;
       break;
     case 'seller':
-      text = `EverVerb won't offer ${label} as a seller on its own; the same provider sold by someone else stays available.${coversLine(services)} ${BY_NAME}`;
+      text = `EverVerb won't offer ${label} as a seller on its own; the same provider sold by someone else stays available.${coversLine(services)} ${blockedStillRuns([target], identities)}`;
       break;
     case 'service':
-      text = `EverVerb won't offer ${label} on its own. ${BY_NAME}`;
+      text = `EverVerb won't offer ${label} on its own. ${blockedStillRuns([target], identities)}`;
       break;
     case 'source':
       text = TENJIN_TOOLS_OFF;
@@ -228,6 +247,12 @@ const DIMENSION_NOUN: Record<OnlyRule['dimension'], string> = {
   service: 'service',
 };
 
+/** What a provider, seller or service only rule says of a call by name. */
+export function onlyStillRuns(dimension: OnlyRule['dimension']): string {
+  const noun = DIMENSION_NOUN[dimension];
+  return `${STILL_RUNS} ${dimension === 'seller' ? 'another seller sells it' : `it uses another ${noun}`}.`;
+}
+
 export function describeOnly(
   rule: OnlyRule,
   policy: SavedPolicy,
@@ -235,6 +260,7 @@ export function describeOnly(
 ): RuleReadback {
   const names = list.format(rule.targets.map((target) => labelOf(target, identities)));
   const noun = DIMENSION_NOUN[rule.dimension];
+  const outside = onlyStillRuns(rule.dimension);
   const unmet =
     rule.targets.length === 1
       ? "If it can't meet a request,"
@@ -246,10 +272,10 @@ export function describeOnly(
     );
     text = `EverVerb offers tools on its own only for ${names}, including newly added reviewed services there.${tasks.length > 0 ? ` That covers ${named([...new Set(tasks)])}.` : ''} You or your agent can still pick any other tool by name. Your other blocks and spending limits still apply.`;
   } else if (rule.scope.kind === 'global') {
-    text = `When EverVerb picks on its own, it picks only ${names} as its ${noun}, for every task. ${unmet} EverVerb offers nothing rather than another ${noun}. You or your agent can still pick any ${noun} by name.`;
+    text = `When EverVerb picks on its own, it picks only ${names} as its ${noun}, for every task. ${unmet} EverVerb offers nothing rather than another ${noun}. ${outside}`;
   } else {
     const where = labelOf({ kind: rule.scope.kind, id: rule.scope.id }, identities);
-    text = `When EverVerb picks a service for ${where} on its own, it picks only ${names}. ${unmet} EverVerb offers nothing rather than another ${noun}. Other tasks are unaffected. You or your agent can still pick any service by name.`;
+    text = `When EverVerb picks a service for ${where} on its own, it picks only ${names}. ${unmet} EverVerb offers nothing rather than another ${noun}. Other tasks are unaffected. ${outside}`;
   }
   const blocked = rule.targets.filter(
     (target) => blockedBy(target, policy, identities) !== undefined,
