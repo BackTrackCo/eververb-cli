@@ -1137,6 +1137,16 @@ describe('an offer of operations', () => {
 });
 
 describe('a router that predates routed operations', () => {
+  it('flags a query stopped by a top-up out, as a run is flagged', async () => {
+    const stub = new Stub({ lead: SPEC_A(), free: 'fee_required' }, []);
+    const d = deps(stub, {}, () => async () => {
+      throw new RouteSkipped(TOP_UP_PENDING, { sent: true });
+    });
+    const result = await runRequestTool({ query: 'BTC price' }, d);
+    expect(result.summary).toContain(TOP_UP_PENDING_SENTENCE);
+    expect(result.envelope).toMatchObject({ status: 'native', topUpPending: true });
+  });
+
   it("gets today's paid call, with no operation in accepts, after one free try", async () => {
     const stub = new Stub({ lead: SPEC_A(), free: 'fee_required' }, []);
     const paidDecision = {
