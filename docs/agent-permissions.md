@@ -90,7 +90,7 @@ Bash(eververb config prefer:*)
 
 ## Your own provider plans
 
-Add your provider's MCP server in your assistant. Its calls use your provider plan. Your assistant calls that server directly: EverVerb takes no part in the call, charges no fee for it and never sees its sign-in, and its cost doesn't count toward your EverVerb limits. Your assistant is told to use a server you added, the provider's own CLI or a skill you set up in place of a paid EverVerb tool, and to ask before it runs a paid EverVerb tool when one of these fails. An EverVerb tool you ask for by name still runs.
+Add your provider's MCP server in your assistant. Its calls use your provider plan. Your assistant calls that server directly: EverVerb takes no part in the call, charges no fee for it and never sees its sign-in, and its cost doesn't count toward your EverVerb limits. Your assistant is told to use a server you added or the provider's own CLI in place of a paid EverVerb tool, and to ask before it runs a paid EverVerb tool when one of these fails. An EverVerb tool you ask for by name still runs.
 
 ## Reading your balance and spend
 

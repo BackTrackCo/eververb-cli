@@ -1374,7 +1374,7 @@ describe('settings discovery and the decide form', () => {
 /**
  * THE SERVER INSTRUCTIONS stay within the length a host keeps, since a rule
  * past it is lost without a word, and the rule that sends a job to the user's
- * own MCP server, CLI or skill comes near the start.
+ * own MCP server comes near the start.
  */
 describe('the server instructions', () => {
   it('fit the length limit, with the rule for the user’s own MCP servers near the start', async () => {
@@ -1391,7 +1391,6 @@ describe('the server instructions', () => {
       const at = told.indexOf(OWN_SERVER_RULE);
       expect(at).toBeGreaterThan(-1);
       expect(at).toBeLessThan(200);
-      expect(OWN_SERVER_RULE).toContain('a skill they set up for a task, use it in place of');
       expect(told).toContain('eververb status');
       expect(told).not.toContain('eververb connect');
       const tools = await client.listTools();
