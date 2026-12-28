@@ -228,17 +228,17 @@ importers:
         specifier: npm:typescript@^7.0.2
         version: typescript@7.0.2
       '@x402/core':
-        specifier: 2.32.0
-        version: 2.32.0
+        specifier: 2.34.0
+        version: 2.34.0
       '@x402/evm':
-        specifier: 2.32.0
-        version: 2.32.0(@typescript/typescript6@6.0.2)
+        specifier: 2.34.0
+        version: 2.34.0(@typescript/typescript6@6.0.2)
       '@x402/extensions':
-        specifier: 2.32.0
-        version: 2.32.0(@typescript/typescript6@6.0.2)
+        specifier: 2.34.0
+        version: 2.34.0(@typescript/typescript6@6.0.2)
       '@x402/fetch':
-        specifier: 2.32.0
-        version: 2.32.0
+        specifier: 2.34.0
+        version: 2.34.0
       ajv:
         specifier: ^8.20.0
         version: 8.20.0
@@ -1261,17 +1261,17 @@ packages:
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
 
-  '@x402/core@2.32.0':
-    resolution: {integrity: sha512-HyS8vbaR3XP79EIATKGMt8eL0Ql46yrfVDrtv1Inmlx4qJl4NU61cJmTh/pSGOCJIeb7ETNhWR/GQ4XsWZcQIA==}
+  '@x402/core@2.34.0':
+    resolution: {integrity: sha512-4cOv3NfmNOpiLVMY5H8EYPFOI6OXKds0DMZNlJX5jKkkO+352EoZjyUhsxMqTE0zXa5AQsFhby/a37o5gFJbtg==}
 
-  '@x402/evm@2.32.0':
-    resolution: {integrity: sha512-dgsBYsUGs2Qem2NVV5QkhpyWJ4dssigE4LJ662LKcN1+9PKxBbX2Q5l2dpzkmHmXXzUoyapG5yBkYhMkckRZ7Q==}
+  '@x402/evm@2.34.0':
+    resolution: {integrity: sha512-yzwV+88/pi1TLRkB9uzqaj3RFBwgbGbAxg3Eqe1tv13UBC9/c7qBcDQ5vX8XmyL22qhmtqrvgLiuzXgb4hEJ7w==}
 
-  '@x402/extensions@2.32.0':
-    resolution: {integrity: sha512-bvhqNqCjmULkjCpjM1fJvDfoL8tzp1IFcMTXN7QJTwqM22ucNe8B4UefKeQOCpjJ3tuIEbp8k9A0fR0CiYtjrQ==}
+  '@x402/extensions@2.34.0':
+    resolution: {integrity: sha512-pNRYp9BYZtYblXpFKPRdk3K4zV3joNT/4wI2XVSvJsa+eVv9TXtMw7+WwK6Pk1IeqYx10QqxHn41B3xfu72Czg==}
 
-  '@x402/fetch@2.32.0':
-    resolution: {integrity: sha512-MxDqmBxQz6I5NWUVu90cQ1XRZayAi8oDpGllDwrwihxfAHloE7eqXkNuFC80IRE3BbMwj8h65aBEaOaiq3EBUQ==}
+  '@x402/fetch@2.34.0':
+    resolution: {integrity: sha512-K1aChKjKssj8Zhv3LqH7sER2BiYScHecd3qrSROEO5bXBWPO1566vGc585n6Q+G/nvXhuqI2GgVkAuA3onhUkQ==}
 
   abitype@1.2.3:
     resolution: {integrity: sha512-Ofer5QUnuUdTFsBRwARMoWKOH1ND5ehwYhJ3OJ/BQO+StkwQjHw0XyVh4vDttzHB7QOFhPHa/o413PJ82gU/Tg==}
@@ -3176,13 +3176,13 @@ snapshots:
 
   '@vitest/spy@5.1.2': {}
 
-  '@x402/core@2.32.0':
+  '@x402/core@2.34.0':
     dependencies:
       zod: 4.6.7
 
-  '@x402/evm@2.32.0(@typescript/typescript6@6.0.2)':
+  '@x402/evm@2.34.0(@typescript/typescript6@6.0.2)':
     dependencies:
-      '@x402/core': 2.32.0
+      '@x402/core': 2.34.0
       viem: 2.58.13(@typescript/typescript6@6.0.2)(zod@4.6.7)
       zod: 4.6.7
     transitivePeerDependencies:
@@ -3192,12 +3192,12 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  '@x402/extensions@2.32.0(@typescript/typescript6@6.0.2)':
+  '@x402/extensions@2.34.0(@typescript/typescript6@6.0.2)':
     dependencies:
       '@noble/curves': 1.9.7
       '@scure/base': 1.2.6
       '@signinwithethereum/siwe': 4.2.1(viem@2.58.13(@typescript/typescript6@6.0.2)(zod@4.6.7))
-      '@x402/core': 2.32.0
+      '@x402/core': 2.34.0
       ajv: 8.20.0
       jose: 5.10.0
       tweetnacl: 1.0.3
@@ -3211,9 +3211,9 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  '@x402/fetch@2.32.0':
+  '@x402/fetch@2.34.0':
     dependencies:
-      '@x402/core': 2.32.0
+      '@x402/core': 2.34.0
 
   abitype@1.2.3(@typescript/typescript6@6.0.2)(zod@4.6.7):
     optionalDependencies:
