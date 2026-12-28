@@ -51,7 +51,7 @@
     "scripts/installers",
     "NOTICE.md"
   ],
-  "packageManager": "pnpm@12.25.1",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "build": "rm -rf dist .bundle-meta && tsup",
     "test": "vitest run",
