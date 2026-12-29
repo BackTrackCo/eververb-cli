@@ -174,7 +174,6 @@ describe('the signed-in provider', () => {
       provider: 'crossmint',
       credentialSource: 'file',
       policyEnforcement: 'client-only',
-      passphraseAccount: record.signer.address,
     });
   });
 

@@ -329,7 +329,6 @@ export function createCrossmintProvider(deps: CrossmintProviderDeps): WalletProv
         provider: SIGNED_IN_PROVIDER,
         credentialSource: 'file',
         policyEnforcement: 'client-only',
-        passphraseAccount: record.signer.address as Address,
       };
     },
     async getSigner(): Promise<EverVerbSigner> {

@@ -26,12 +26,6 @@ export interface WalletDescription {
   provider: string;
   credentialSource: CredentialSource;
   policyEnforcement: PolicyEnforcement;
-  /**
-   * The address the saved passphrase is filed under, when that is not
-   * `address`: a signed-in computer files it under its own key's address.
-   * Absent for a local wallet, whose passphrase is filed under `address`.
-   */
-  passphraseAccount?: Address;
 }
 
 /**
