@@ -13,10 +13,10 @@ import { agentFixFor, WALLET_REASONS } from './wallet-reasons';
 
 /**
  * THE ROUTING FEE, WITHOUT ANYTHING THAT PAYS. Every routing call goes to the
- * paid route and pays the fee its 402 quotes over x402 `batch-settlement`, and
- * the stock SDK client in `eververb mcp` does all of it (`routing-payer.ts`).
- * Nothing else pays it: a call without that payer is skipped when the route
- * asks for it.
+ * paid route and pays the fee its 402 quotes: over x402 `batch-settlement`, or
+ * for a run whose 402 asks for it, as one `exact` payment from the wallet. The
+ * payer in `eververb mcp` does both (`routing-payer.ts`). Nothing else pays it:
+ * a call without that payer is skipped when the route asks for it.
  *
  * The server quotes the answer. The caller's quote and the user's spending
  * limits bound what this client will sign.

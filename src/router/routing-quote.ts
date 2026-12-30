@@ -1,6 +1,6 @@
 import { decodePaymentRequiredHeader } from '@x402/core/http';
-import type { PaymentRequirements } from '@x402/core/types';
-import { canonicalUsdcOnly } from '../lib/x402-pay';
+import type { PaymentRequired, PaymentRequirements } from '@x402/core/types';
+import { canonicalUsdcOnly, eip3009Only } from '../lib/x402-pay';
 import { LEGACY_ROUTING_QUOTE_ATOMIC } from './fee';
 
 /**
@@ -23,6 +23,25 @@ export function routingOffers(
   return canonicalUsdcOnly(version, requirements).filter(
     (r) => r.scheme === 'batch-settlement' && /^\d{1,30}$/.test(r.amount),
   );
+}
+
+/** The `exact` offer of a run's 402: canonical USDC on Base by EIP-3009. None
+ *  when the 402 also has a routing offer, which the routing balance pays with no
+ *  chain payment. */
+export function exactRunOffer(
+  header: string | null | undefined,
+): { required: PaymentRequired; offer: PaymentRequirements } | undefined {
+  if (!header || offersFromHeader(header).length > 0) return undefined;
+  try {
+    const required = decodePaymentRequiredHeader(header);
+    const { x402Version, accepts } = required;
+    const offer = eip3009Only(x402Version, canonicalUsdcOnly(x402Version, accepts)).find(
+      (r) => r.scheme === 'exact' && /^\d{1,30}$/.test(r.amount),
+    );
+    return offer ? { required, offer } : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Prefer the least expensive per-answer offer. Never fall back to a fixed

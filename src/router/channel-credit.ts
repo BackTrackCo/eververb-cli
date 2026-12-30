@@ -1,8 +1,10 @@
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FileClientChannelStorage } from '@x402/evm/batch-settlement/client/file-storage';
+import { ATOMIC_RE } from '../lib/ids';
 import { payerDir } from './fee';
 import { modelChannelDir } from './model-channel';
+import { readPaidRecords } from './paid';
 
 /**
  * The wallet's routing channels, from the SDK's own files: what each one was
@@ -65,12 +67,25 @@ export async function channelCredit(
 /**
  * WHAT ROUTING HAS COST, the routing total status and wallet balance show:
  * the deposits sent less the credit they still hold, over every channel file
- * this wallet has here. Offers show no fee, so this is where a person finds it.
+ * this wallet has here, plus the fees it paid directly that are confirmed.
+ * Offers show no fee, so this is where a person finds it.
  */
 export async function routingSpent(dataDir: string, address: string): Promise<bigint> {
   let total = 0n;
   for (const { depositedAtomic, leftAtomic } of await channels(payerDir(dataDir, address))) {
     total += depositedAtomic - leftAtomic;
+  }
+  // A fee paid from the wallet is in no channel file: its record holds it.
+  const wallet = address.toLowerCase();
+  for (const record of await readPaidRecords(dataDir)) {
+    if (
+      record.routingFee !== undefined &&
+      record.settlement === 'settled' &&
+      record.payer?.toLowerCase() === wallet &&
+      ATOMIC_RE.test(record.amountAtomic)
+    ) {
+      total += BigInt(record.amountAtomic);
+    }
   }
   return total;
 }

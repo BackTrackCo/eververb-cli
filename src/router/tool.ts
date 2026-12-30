@@ -482,7 +482,7 @@ export async function runApproveTool(
     envelope: {
       ...result.envelope,
       quote: quoteView(quote),
-      nextStep: `${shortOfFunds(quoteFor(call, slots))} The quote stays open for its ten minutes: once the funds arrive, call ${approveCall(quote)} again.`,
+      nextStep: `${shortOfFunds(quoteFor(call, slots, BigInt(quote.totalAtomic)))} The quote stays open for its ten minutes: once the funds arrive, call ${approveCall(quote)} again.`,
     },
   };
 }
@@ -492,21 +492,22 @@ export async function runApproveTool(
  * (else its provider), at one call's price, because the fund page and
  * `eververb fund` show that price per call. A count names one take. A choice
  * set names the option its run was refused for (the dearest, when several
- * were), else its dearest option. `slots` are the quote's, in its payments'
- * order.
+ * were), else its dearest option. A routed run names the quote's total, which
+ * holds its routing fee. `slots` are the quote's, in its payments' order.
  */
 function quoteFor(
   call: QuotedCall,
   slots: readonly PlanSlot[],
+  totalAtomic: bigint,
 ): { label?: string | undefined; provider: string; priceAtomic: bigint } {
-  // A run stopped before it signed anything names its dearest payment, not its fee.
+  // A run stopped before it signed anything names its dearest payment.
   const refused = slots.filter((slot) => wasShortOfFunds(slot) && wasSpent(slot));
   const one = (refused.length > 0 ? refused : slots).reduce((dearest, slot) =>
     slot.amountAtomic > dearest.amountAtomic ? slot : dearest,
   );
   const priceAtomic = one.amountAtomic;
   if (call.kind === 'operation' || call.kind === 'operation_set' || call.kind === 'operation_retry')
-    return { label: call.label, provider: call.label, priceAtomic };
+    return { label: call.label, provider: call.label, priceAtomic: totalAtomic };
   if (call.kind === 'call')
     return { label: call.call.label, provider: call.call.provider, priceAtomic };
   if (call.kind !== 'choices')

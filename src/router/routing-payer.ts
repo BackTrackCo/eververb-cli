@@ -11,12 +11,18 @@ import {
 } from '@x402/evm/batch-settlement/client';
 import { FileClientChannelStorage } from '@x402/evm/batch-settlement/client/file-storage';
 import { wrapFetchWithPayment } from '@x402/fetch';
-import { httpRequest, type HttpRequestOptions, type HttpResult } from '../lib/http';
+import {
+  httpRequest,
+  type HttpRequestOptions,
+  type HttpResponse,
+  type HttpResult,
+} from '../lib/http';
 import type { SpendPolicy } from '../lib/policy';
 import { paymentShortOfFunds, reasonCode } from '../lib/payment-failure';
 import { releaseUnchargedExposure, type SpendAuthorizer } from '../lib/wallet/spend';
 import type { EverVerbSigner } from '../lib/wallet/provider';
 import { classifyUnlockError, DEFINITE_UNLOCK, type UnlockReason } from '../lib/wallet-unlock';
+import { buildExactPayment } from '../lib/x402-pay';
 import { channelCredit, refundedSinceLastFee } from './channel-credit';
 import {
   modelChannelDir,
@@ -27,6 +33,13 @@ import {
   modelRunDepositKeys,
   type ModelPaymentPath,
 } from './model-channel';
+import {
+  appendPaidRecord,
+  dropPaidRecord,
+  recordedSent,
+  updatePaidRecord,
+  type SignedAuthorization,
+} from './paid';
 import {
   acceptsFor,
   buildWarmBody,
@@ -70,7 +83,7 @@ import {
   writeRouterMemo,
 } from './router-memo';
 import type { RouterObservation } from './router-observation';
-import { chosenOffer, offersFromHeader, routingOffers } from './routing-quote';
+import { chosenOffer, exactRunOffer, offersFromHeader, routingOffers } from './routing-quote';
 import { UNKNOWN_DETAIL, WALLET_REASONS } from './wallet-reasons';
 
 export { reasonCode } from '../lib/payment-failure';
@@ -133,7 +146,7 @@ export class LocalSendBlocked extends Error {
  *   per-call limit and the rolling daily budget. A run's
  *   plan, or a person's yes, already passed both limits, so its fee draws the
  *   plan's hold; a paid call with no plan is authorized as one automatic
- *   payment. An answer that proves no fee was taken (a 4xx or 5xx, a
+ *   payment. A channel answer that proves no fee was taken (a 4xx or 5xx, a
  *   settlement of $0 or none, a local refusal) gives it back, unless an earlier
  *   send of the run is still unanswered.
  * - ONE BALANCE LOOKUP, bounded by the call deadline: for a deposit, and before
@@ -151,6 +164,10 @@ export class LocalSendBlocked extends Error {
  *   is not cut: the call returns, and the request finishes in the background
  *   ({@link DETACHED_CEILING_MS} at most) so the SDK's channel records it; a
  *   fee in it was counted in the spend ledger when it was sent.
+ * - A RUN FEE THE ROUTER ASKS AS `exact` (a larger one) is one payment from the
+ *   wallet, with no channel, deposit or turn on the channel
+ *   ({@link RoutingPayer.payExact}). A run signs once, and a fee that was sent
+ *   stays counted until the chain shows it unused.
  * - A CALL THIS CANNOT PAY (a refusal above, a failed or refused payment, a
  *   server error) throws `RouteSkipped` with the reason, and the caller skips
  *   it: the native tool runs, with no second request. The server is asked
@@ -407,6 +424,60 @@ function tookNoFee(response: Response): boolean {
   }
 }
 
+/** A run's fee signed as one `exact` payment. A run has one: it is sent again
+ *  as it is, and nothing else is signed for the run. */
+interface ExactFee {
+  offer: PaymentRequirements;
+  headers: Record<string, string>;
+  authorization: SignedAuthorization;
+  policy: SpendPolicy;
+  run: string;
+  /** A send of it left this machine. */
+  sent: boolean;
+  /** The request out now; nothing cuts it once it is sent. */
+  flight?: Promise<ExactAnswer>;
+  /** Its paid record, being written: `unknown` until an answer confirms it. */
+  listing?: Promise<void>;
+  /** An answer stopped the run: nothing more is asked. */
+  stopped?: true;
+}
+
+/** What the signed request of an `exact` fee got: the served run, an answer
+ *  that stops it, no answer, or no send at all. */
+type ExactAnswer = HttpResponse | 'refused' | 'lost' | 'blocked';
+
+type ExactOffer = NonNullable<ReturnType<typeof exactRunOffer>>;
+
+/** Whether an answer serves a run: a success that is no refusal of it. */
+function servesRun(response: HttpResult): response is HttpResponse {
+  if (!response.ok || response.status >= 300) return false;
+  const body = response.json as { decision?: { action?: unknown } } | null | undefined;
+  return body?.decision?.action !== 'no_run';
+}
+
+/** The settlement a served answer reports, when it reports a successful one. */
+function settlementOf(response: HttpResponse): { transaction: string } | undefined {
+  const header = response.header('PAYMENT-RESPONSE');
+  if (header === undefined) return undefined;
+  try {
+    const { success, transaction } = decodePaymentResponseHeader(header);
+    return success === true ? { transaction } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a second 402 asks for the payment already signed. */
+const sameTerms = (a: PaymentRequirements, b: PaymentRequirements): boolean =>
+  a.network === b.network &&
+  a.amount === b.amount &&
+  a.asset.toLowerCase() === b.asset.toLowerCase() &&
+  a.payTo.toLowerCase() === b.payTo.toLowerCase();
+
+/** A fee went out and no answer serves the run: never "nothing was paid". */
+const sentStop = (): RouteSkipped =>
+  new RouteSkipped(DEADLINE_AFTER_PAYMENT_SENT, { answered: true });
+
 /** Past an authorization's last usable second: a block's time and a lagging read. */
 const TOP_UP_CHAIN_SLACK_MS = 5_000;
 
@@ -455,6 +526,8 @@ interface Call {
   expired?: boolean;
   /** What `httpRequest` returned. */
   result?: HttpResult;
+  /** Its fee is one `exact` payment from the wallet. */
+  exact?: true;
   /** Why a check refused to pay; the wrapper rethrows the error as its own. */
   skipped?: string;
   /** The routing fee the router's 402 quoted, once read. */
@@ -620,6 +693,9 @@ export class RoutingPayer {
     };
     // ONE COUNT FOR A RUN: its caller may send it a second time on this route.
     const runCount = fee === undefined ? undefined : feeCount(fee.run);
+    const exactRun = fee !== undefined && !this.deps.modelLane;
+    // A run's one `exact` payment, kept for its second send.
+    const exact: { fee?: ExactFee } = {};
     const calls: Call[] = [];
     const route = new URL(this.deps.modelLane?.path ?? ROUTE_PAID_PATH, baseUrl);
     return {
@@ -636,10 +712,20 @@ export class RoutingPayer {
         const sent = this.now();
         const until = sent + options.timeoutMs;
         let firstChallenge: Response | undefined;
-        if (this.topping !== null || this.settling) {
+        const earlier = exact.fee;
+        if (earlier !== undefined) {
+          if (earlier.stopped) throw sentStop();
+          // The next request starts only after the one still out has ended.
+          if (earlier.flight !== undefined) {
+            const answer = await this.within(earlier.flight, until);
+            if (answer === undefined || answer === 'refused') throw sentStop();
+          }
+        }
+        if (this.topping !== null || this.settling || exactRun) {
           // ONLY THE UNSIGNED REQUEST MAY PASS A TOP-UP. It cannot touch the
           // SDK, signer or this.call: that shared state belongs to the queued
           // payment still settling. A free answer needs none of that state.
+          // A run always asks this way: an `exact` fee waits for no turn.
           const call: Call = {
             host: target.host,
             router: url,
@@ -664,6 +750,7 @@ export class RoutingPayer {
           if (!response.ok || response.status >= 500) {
             this.note(PAYMENT_FAILED, call, sent);
             this.reportRouting(PAYMENT_FAILED);
+            if (earlier?.sent) throw sentStop();
             throw new RouteSkipped(PAYMENT_FAILED, {
               answered: call.answered,
               ...(!response.ok && !call.answered && isUnreachable(response)
@@ -671,7 +758,30 @@ export class RoutingPayer {
                 : {}),
             });
           }
-          if (response.status !== 402) return response;
+          if (response.status !== 402) {
+            if (earlier?.sent && !servesRun(response)) {
+              earlier.stopped = true;
+              throw sentStop();
+            }
+            return response;
+          }
+          if (exactRun) {
+            const offered = exactRunOffer(headers?.get('payment-required'));
+            const signed = earlier?.offer;
+            // A fee of this run that may have gone out from the channel: no
+            // second payment is signed for the run.
+            const batch = chosenOffer(offersFromHeader(headers?.get('payment-required')));
+            if (signed === undefined && runCount!.counted && !batch) throw sentStop();
+            if (signed !== undefined && !(offered && sameTerms(offered.offer, signed))) {
+              if (!earlier!.sent) throw new RouteSkipped(PAYMENT_FAILED, { answered: true });
+              earlier!.stopped = true;
+              throw sentStop();
+            }
+            if (offered !== undefined) {
+              Object.assign(call, { ...limits, count: runCount! });
+              return this.payExact(exact, offered, call, url, options, sent);
+            }
+          }
           // No top-up can make a payment this client cannot, so none is waited for.
           if (
             !this.deps.modelLane &&
@@ -753,7 +863,9 @@ export class RoutingPayer {
         if (last !== undefined && last.deposit !== true) this.track(this.refillIfLow(last));
       },
       paid: () => calls.at(-1)?.paidAnswer === true,
-      landed: () => this.tail,
+      listed: () => exact.fee?.listing !== undefined,
+      // A direct payment waits in no turn, so it is waited for by itself.
+      landed: () => Promise.allSettled([this.tail, exact.fee?.flight]).then(() => undefined),
       authorized: () => {
         const last = calls.at(-1);
         return last?.paid === true ? (last.quoted ?? 0n) : 0n;
@@ -876,13 +988,15 @@ export class RoutingPayer {
     const stage =
       call === null
         ? 'queue'
-        : call.paid
-          ? call.deposit === true
-            ? 'deposit'
-            : 'voucher'
-          : result?.ok === true
-            ? 'answer'
-            : 'challenge';
+        : call.exact === true
+          ? 'exact'
+          : call.paid
+            ? call.deposit === true
+              ? 'deposit'
+              : 'voucher'
+            : result?.ok === true
+              ? 'answer'
+              : 'challenge';
     const what = carrier || call?.carrier === true ? `top-up ${why}` : why;
     this.warn(`${what} (cause ${cause}, ${this.now() - sent}ms, stage ${stage})`);
   }
@@ -1206,6 +1320,184 @@ export class RoutingPayer {
       }
     }
     return response;
+  }
+
+  /**
+   * A RUN'S FEE AS ONE `exact` PAYMENT FROM THE WALLET, outside the channel's
+   * queue. It is counted before it is sent, and the run signs once: a second
+   * send carries the same headers.
+   */
+  private async payExact(
+    run: { fee?: ExactFee },
+    offered: ExactOffer,
+    call: Call,
+    url: string,
+    options: HttpRequestOptions,
+    sent: number,
+  ): Promise<HttpResult> {
+    call.exact = true;
+    call.quoted = BigInt(offered.offer.amount);
+    try {
+      run.fee ??= await this.signExact(call, offered);
+      return await this.sendExact(run.fee, call, url, options);
+    } catch (err) {
+      if (!(err instanceof RouteSkipped)) {
+        this.warn(err instanceof Error ? err.message : String(err));
+      }
+      const skip =
+        err instanceof RouteSkipped ? err : new RouteSkipped(PAYMENT_FAILED, { answered: true });
+      this.note(skip.why, call, sent);
+      this.reportRouting(skip.why);
+      throw skip;
+    }
+  }
+
+  /** The checks of an `exact` fee, then its one signature. */
+  private async signExact(call: Call, { required, offer }: ExactOffer): Promise<ExactFee> {
+    const quoted = call.quoted!;
+    const refused = (why: string) =>
+      new RouteSkipped(why, { answered: true, quotedAtomic: quoted });
+    if (call.limitAtomic !== undefined && quoted > call.limitAtomic) {
+      throw refused(FEE_ABOVE_CEILING);
+    }
+    // The run's plan or a person passed both limits, so only the wallet is left.
+    const policy = await this.deps.policy();
+    const signer = await this.unlockedSigner(call.until);
+    // The fee leaves the wallet now, so a balance nobody could read stops it.
+    const balance = await this.readBalance(call, signer.address);
+    if (balance === null) throw refused('balance_unreadable');
+    if (balance < quoted + (call.serviceAtomic ?? 0n)) throw refused('wallet_low');
+    const built = await buildExactPayment(required, signer, offer);
+    if (built.authorization === undefined) throw refused(PAYMENT_FAILED);
+    return {
+      offer,
+      headers: built.headers,
+      authorization: built.authorization,
+      policy,
+      run: call.fee!.run,
+      sent: false,
+    };
+  }
+
+  /**
+   * THE SIGNED REQUEST. Once sent it is never cut: the call returns at its
+   * deadline and the request runs on, up to {@link DETACHED_CEILING_MS} more.
+   * No status of it proves that nothing was charged, since a settlement can
+   * fail in the report and still land, so only a request that never left
+   * gives the count back.
+   */
+  private async sendExact(
+    fee: ExactFee,
+    call: Call,
+    url: string,
+    options: HttpRequestOptions,
+  ): Promise<HttpResult> {
+    const stop = (unsent: string) =>
+      fee.sent ? sentStop() : new RouteSkipped(unsent, { answered: true });
+    if (call.until - this.now() <= 0) throw stop('busy');
+    const count = call.count!;
+    if (!count.counted) {
+      try {
+        await this.countFee(call, count, fee.policy);
+      } catch (error) {
+        this.ledgerWarn(error);
+        throw stop(PAYMENT_FAILED);
+      }
+    }
+    call.paid = true;
+    // Listed before it is sent, so a process stopped here still has a record
+    // that reconcile can find.
+    await this.listFee(fee, url, options);
+    // The router waits for one transaction on Base before it answers.
+    this.extend(call);
+    const base = options.fetchImpl ?? this.deps.fetchImpl ?? fetch;
+    const sentBefore = fee.sent;
+    fee.sent = true;
+    let blocked = false;
+    const flight = httpRequest(url, {
+      ...options,
+      headers: { ...options.headers, ...fee.headers },
+      blockRedirects: true,
+      timeoutMs: call.until - this.now() + DETACHED_CEILING_MS,
+      fetchImpl: async (input, init) => {
+        try {
+          return await base(input, init);
+        } catch (error) {
+          blocked = error instanceof LocalSendBlocked;
+          throw error;
+        }
+      },
+    }).then(async (response): Promise<ExactAnswer> => {
+      if (blocked) {
+        fee.sent = sentBefore;
+        if (!sentBefore) {
+          await dropPaidRecord(this.deps.dataDir, fee.authorization.nonce);
+          delete fee.listing;
+        }
+        await this.uncountFee(count);
+        return 'blocked';
+      }
+      count.kept = true;
+      if (!response.ok && response.kind !== 'blocked-redirect') return 'lost';
+      if (!servesRun(response)) {
+        fee.stopped = true;
+        return 'refused';
+      }
+      const txHash = settlementOf(response)?.transaction || undefined;
+      if (txHash !== undefined) {
+        await updatePaidRecord(this.deps.dataDir, fee.authorization.nonce, { txHash });
+      }
+      return response;
+    });
+    fee.flight = flight;
+    this.track(flight);
+    const answer = await this.within(flight, call.until);
+    if (answer === undefined) {
+      call.expired = true;
+      throw sentStop();
+    }
+    if (typeof answer === 'string') throw stop(PAYMENT_FAILED);
+    call.result = answer;
+    call.paidAnswer = true;
+    this.report({ routing: { status: 'ready', at: this.now() } });
+    return answer;
+  }
+
+  /**
+   * ONE PAID RECORD FOR A FEE PAID FROM THE WALLET, which no channel file
+   * holds: `unknown` until an answer names the transaction, or until
+   * `eververb payments reconcile` asks the chain. It holds no signature.
+   */
+  private listFee(fee: ExactFee, url: string, options: HttpRequestOptions): Promise<void> {
+    const operation = (options.jsonBody as { operation?: unknown } | undefined)?.operation;
+    return (fee.listing ??= appendPaidRecord(this.deps.dataDir, {
+      version: 1,
+      ts: new Date(this.now()).toISOString(),
+      capabilityId: 'routing-fee',
+      provider: 'EverVerb',
+      label: 'Routing fee',
+      url,
+      sent: recordedSent(typeof operation === 'string' ? operation : ''),
+      amountAtomic: fee.offer.amount,
+      settlement: 'unknown',
+      savedFiles: [],
+      payer: fee.authorization.from,
+      authorization: fee.authorization,
+      routingFee: { run: fee.run },
+    }));
+  }
+
+  /** `work`, or undefined once `until` passes; the work runs on. */
+  private async within<T>(work: Promise<T>, until: number): Promise<T | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<undefined>((resolve) => {
+      timer = this.timers.setTimeout(() => resolve(undefined), Math.max(0, until - this.now()));
+    });
+    try {
+      return await Promise.race([work, deadline]);
+    } finally {
+      this.timers.clearTimeout(timer);
+    }
   }
 
   /** A FEE WITH NO PLAN is one automatic payment to the router, reserved
@@ -1745,24 +2037,7 @@ export class RoutingPayer {
    * store's output (S2).
    */
   private async signer(call: Call): Promise<ClientEvmSigner> {
-    const blocked = await this.freshBlock();
-    if (blocked !== null) throw new RouteSkipped(blocked.reason);
-    let signer: EverVerbSigner;
-    const held = this.handoff;
-    this.handoff = null;
-    if (held !== null && (await this.freshReady())) signer = held;
-    else {
-      this.waiters += 1;
-      try {
-        signer = await this.waitFor(this.unlock(), call.until - PAID_CALL_RESERVE_MS);
-      } catch (err) {
-        if (err instanceof RouteSkipped) throw err;
-        this.warn(err instanceof Error ? err.message : String(err));
-        throw new RouteSkipped(classifyUnlockError(err).reason);
-      } finally {
-        this.waiters -= 1;
-      }
-    }
+    const signer = await this.unlockedSigner(call.until);
     return toClientEvmSigner(
       {
         address: signer.address,
@@ -1777,6 +2052,30 @@ export class RoutingPayer {
         ? { readContract: (args) => this.chainRead(this.deps.readContract!, args) }
         : undefined,
     );
+  }
+
+  /** The unlocked wallet for a call whose budget ends at `until`, by the rules
+   *  of {@link signer}. */
+  private async unlockedSigner(until: number): Promise<EverVerbSigner> {
+    const blocked = await this.freshBlock();
+    if (blocked !== null) throw new RouteSkipped(blocked.reason);
+    let signer: EverVerbSigner;
+    const held = this.handoff;
+    this.handoff = null;
+    if (held !== null && (await this.freshReady())) signer = held;
+    else {
+      this.waiters += 1;
+      try {
+        signer = await this.waitFor(this.unlock(), until - PAID_CALL_RESERVE_MS);
+      } catch (err) {
+        if (err instanceof RouteSkipped) throw err;
+        this.warn(err instanceof Error ? err.message : String(err));
+        throw new RouteSkipped(classifyUnlockError(err).reason);
+      } finally {
+        this.waiters -= 1;
+      }
+    }
+    return signer;
   }
 
   /**
