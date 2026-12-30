@@ -656,6 +656,42 @@ describe('the hook tool', () => {
     }
   });
 
+  it('answers nothing, and asks nothing, for the search legs an earlier plugin registered', async () => {
+    const { homeDir, transcript } = await home('sess-old');
+    const fetchImpl = vi.fn(async () => Response.json({})) as unknown as typeof fetch;
+    const server = buildRouterMcpServer({
+      dataDir: dir,
+      homeDir: await realpath(homeDir),
+      handlerDeps: { cwd: dir },
+      hookDeps: { baseUrl: 'https://router.test', fetchImpl },
+    });
+    const client = await connect(server);
+    try {
+      for (const kind of ['native', 'shortfall']) {
+        const called = await client.callTool({
+          name: 'hook',
+          arguments: {
+            kind,
+            hook_event_name: kind === 'native' ? 'PreToolUse' : 'PostToolUse',
+            session_id: 'sess-old',
+            transcript_path: transcript,
+            tool_name: 'WebSearch',
+            tool_input: '{"query":"btc price"}',
+            tool_response: '{"results":[]}',
+            error: '',
+            is_interrupt: '',
+          },
+        });
+        expect(called.isError).toBeFalsy();
+        expect(called.content).toEqual([{ type: 'text', text: '' }]);
+      }
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it('runs the prompt leg in this process and answers in the hook format', async () => {
     const { homeDir, transcript } = await home('sess-hook');
     const log: string[] = [];

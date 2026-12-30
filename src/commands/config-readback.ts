@@ -527,7 +527,7 @@ function replacementSupportOf(observations: readonly RouterObservation[]): Repla
         }
       : {
           supported: false,
-          why: `Your running Claude Code has EverVerb without its plugin, so it keeps getting ordinary offers. ${WHERE_IT_WORKS}`,
+          why: `Your running Claude Code has EverVerb without its plugin, so it runs its own searches and fetches. ${WHERE_IT_WORKS}`,
         };
   }
   if (newest.some((o) => o.harness === 'codex')) {

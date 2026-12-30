@@ -10,7 +10,7 @@ import {
   textOf,
 } from './hook-data';
 
-import type { EverVerbHeld, EverVerbRow } from '../types';
+import type { EverVerbRow, EverVerbSwapped } from '../types';
 import {
   keptNative,
   modelStep,
@@ -31,9 +31,6 @@ import {
  *   then the dim `Called Exa search · $0.04 (ctrl+o to expand)`. A run mixing
  *   it with other calls is unfolded (`ToolGroup.isExpanded`) for the engine to
  *   draw, our row among its rows.
- * - A LOOKUP THAT REPLACED A NATIVE CALL draws where that call stood:
- *   `⏺ ~~Web Search~~("q") · EverVerb offered Exa search` while held, then in
- *   place `⏺ Exa search("q") · $0.007`, the dot carrying the state.
  * - A LOOKUP RUN IN A NATIVE CALL'S PLACE (the swap, only when the user turned
  *   on "Run EverVerb's picks automatically") draws on that call's row:
  *   `⏺ Calling Exa search… · $0.007`, then `⏺ Exa search("q") · $0.007`, with
@@ -65,12 +62,12 @@ const REQUEST_TOOL = 'mcp__plugin_eververb_router__request';
 /** The `approve` call runs a quoted lookup, and draws as that lookup's own row. */
 const APPROVE_TOOL = 'mcp__plugin_eververb_router__approve';
 const OURS = new Set([REQUEST_TOOL, APPROVE_TOOL]);
-/** The native tools a hook holds, by the names the engine draws them under. */
+/** The native tools the swap can answer, by the names the engine draws them under. */
 const NATIVE_NAMES = { WebSearch: 'Web Search', WebFetch: 'Fetch' } as const;
 type NativeTool = keyof typeof NATIVE_NAMES;
 const isNative = (tool: string): tool is NativeTool => tool in NATIVE_NAMES;
 const ROWS = { plugin: 'eververb', key: 'rows' } as const;
-const HELD = { plugin: 'eververb', key: 'held' } as const;
+const SWAPPED = { plugin: 'eververb', key: 'swapped' } as const;
 const LINKS = { plugin: 'eververb', key: 'links' } as const;
 const PROMPTS = { plugin: 'eververb', key: 'prompts' } as const;
 const LAST_TURN_START = { plugin: 'eververb', key: 'lastTurnStart' } as const;
@@ -260,9 +257,6 @@ export const register: Register = (on) => {
     const ref = { ...ROWS, id: e.tool_use_id };
     if (row !== null) {
       await $.state.set(ref, row);
-      if (row.offerId !== undefined) {
-        await $.state.set({ ...LINKS, id: `take:${row.offerId}` }, e.tool_use_id);
-      }
       $.ui.invalidate('ui.render');
     }
     const ran = await next(e);
@@ -309,23 +303,12 @@ export const register: Register = (on) => {
     return ran;
   });
 
-  // A native call the router held: its offer, from the CLI's record. One the
-  // router let run, for a held call with the same search to give way to.
-  // FIRST, with automatic use on, the swap: answered in place, or passed on.
+  // THE SWAP, with automatic use on: answered in place, or run as usual. No
+  // other native search or fetch is looked at.
   on('tool.call', { tool: ['WebSearch', 'WebFetch'] }, async ($, e, next) => {
     const swapped = await swap($, e);
     if (swapped !== null) return swapped;
-    const ran = await next(e);
-    const key = nativeKey(e.tool, e);
-    const held = await offerRecord($, e.tool_use_id, key);
-    if (held !== null) {
-      await $.state.set({ ...HELD, id: e.tool_use_id }, held);
-      await $.state.set({ ...LINKS, id: `hold:${held.offerId}` }, e.tool_use_id);
-    } else if (key !== undefined) {
-      await $.state.set({ ...LINKS, id: `ran:${key}` }, e.tool_use_id);
-    }
-    $.ui.invalidate('ui.render');
-    return ran;
+    return next(e);
   });
 
   // The CLI's prompt hook keeps the record before this existing turn surface.
@@ -394,8 +377,7 @@ export const register: Register = (on) => {
     if (ours.length === 0) {
       for (const c of others) {
         if (isNative(c.tool) && c.tool_use_id !== undefined) {
-          if ((await heldOf($, c.tool_use_id, nativeKey(c.tool, c.input))) !== null)
-            return unfold();
+          if ((await swappedOf($, c.tool_use_id)) !== null) return unfold();
         }
       }
       return next(e);
@@ -411,30 +393,10 @@ export const register: Register = (on) => {
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     const { tool, tool_use_id, input, isInterrupted } = e.props;
     if (isNative(tool) && !isInterrupted) {
-      const key = nativeKey(tool, input);
-      const held = await heldOf($, tool_use_id, key);
-      if (held === null) return next(e);
-      const ui = $.ui.resolve(e);
+      const swapped = await swappedOf($, tool_use_id);
+      if (swapped === null) return next(e);
       const asked = nativeArgument(input);
-      if (held.swap === true) return swapRow(ui, tool, held, await row($, tool_use_id), asked);
-      const takerId = await link($, `take:${held.offerId}`);
-      const taker = takerId === undefined ? undefined : await row($, takerId);
-      if (
-        taker !== undefined &&
-        taker.status !== 'needs_input' &&
-        taker.status !== 'needs_approval'
-      ) {
-        const shape = { ...shapeOf(taker), name: taker.label };
-        return line(ui, asked !== undefined ? { ...shape, argument: asked } : shape);
-      }
-      // An offer nobody took, and the model ran the same search natively: the
-      // engine's row for that call is the line.
-      const ran = await link($, `ran:${held.key}`);
-      if (ran !== undefined && ran !== tool_use_id) return <ui.Box display="none" />;
-      const offered = held.label !== undefined ? { tail: ` · EverVerb offered ${held.label}` } : {};
-      const name = NATIVE_NAMES[tool];
-      const argued = asked !== undefined ? { argument: asked } : {};
-      return line(ui, { state: 'running', name, ...offered, ...argued }, true);
+      return swapRow($.ui.resolve(e), tool, swapped, await row($, tool_use_id), asked);
     }
     if (!OURS.has(tool)) return next(e);
     const ui = $.ui.resolve(e);
@@ -456,7 +418,7 @@ export const register: Register = (on) => {
     return callRow(ui, drawn);
   });
 
-  // The envelope the model read, and a held call's deny: the row says both.
+  // The envelope the model read, a call answered in place included: the row says it.
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
     const { Box } = $.ui.resolve(e);
     if (OURS.has(e.props.tool)) {
@@ -465,10 +427,10 @@ export const register: Register = (on) => {
       return unnamed ? next(e) : <Box display="none" />;
     }
     if (!isNative(e.props.tool)) return next(e);
-    const held = await heldOf($, e.props.tool_use_id, undefined);
     // A call answered in place shows its result wherever rows show in full.
-    if (held?.swap === true && e.props.isExpanded === true) return next(e);
-    return held === null ? next(e) : <Box display="none" />;
+    if (e.props.isExpanded === true) return next(e);
+    const swapped = await swappedOf($, e.props.tool_use_id);
+    return swapped === null ? next(e) : <Box display="none" />;
   });
 };
 
@@ -481,7 +443,7 @@ const SWAP_REDRAW_MS = 500;
  * when-routed` in the global config the CLI writes): the request tool's
  * `decide` form is asked about this native call before it runs. It answers
  * with the lookup it ran in the call's place (`via: "swap"`), or hands the
- * call back, and then null: the call takes the host's ordinary route. The mod
+ * call back, and then null: the native call runs. The mod
  * builds no input, reads no hint and decides nothing; it only answers the
  * native call with what came back. A fulfilled lookup is the native tool's
  * own result shape carrying the request tool's whole text; anything else
@@ -556,16 +518,12 @@ async function drawSwap(
   ended: Partial<EverVerbRow>,
   account: boolean,
 ): Promise<void> {
-  const key = nativeKey(tool, e);
-  const held = await offerRecord($, id, key);
-  const label = ended.label ?? held?.label ?? 'EverVerb lookup';
+  const kept = await swapRecord($, id);
+  const label = ended.label ?? kept?.label ?? 'EverVerb lookup';
   const asked = nativeArgument(e);
-  const shown = held?.price ?? (account ? ACCOUNT_PRICE : undefined);
+  const shown = kept?.price ?? (account ? ACCOUNT_PRICE : undefined);
   const price = shown !== undefined ? { price: shown } : {};
-  await $.state.set(
-    { ...HELD, id },
-    { offerId: held?.offerId ?? id, key: key ?? '', label, swap: true, ...price },
-  );
+  await $.state.set({ ...SWAPPED, id }, { label, ...price });
   await $.state.set(
     { ...ROWS, id },
     { ...price, ...ended, label, ...(asked !== undefined ? { argument: asked } : {}) },
@@ -597,18 +555,18 @@ function hasEntries(value: unknown): boolean {
 function swapRow(
   ui: Elements,
   tool: NativeTool,
-  held: EverVerbHeld,
+  swapped: EverVerbSwapped,
   ended: EverVerbRow | undefined,
   asked: string | undefined,
 ) {
-  const name = ended?.label ?? held.label ?? NATIVE_NAMES[tool];
+  const name = ended?.label ?? swapped.label ?? NATIVE_NAMES[tool];
   const shape: Shape =
     ended?.status !== undefined
       ? { ...shapeOf(ended), name }
       : {
           state: 'running',
           name: `Calling ${name}…`,
-          ...(held.price !== undefined ? { tail: ` · ${held.price}` } : {}),
+          ...(swapped.price !== undefined ? { tail: ` · ${swapped.price}` } : {}),
         };
   const head = line(ui, asked !== undefined ? { ...shape, argument: asked } : shape);
   return block(ui, head, [`in place of ${NATIVE_NAMES[tool]}`]);
@@ -635,14 +593,14 @@ async function describeCall($: Dollar, e: Json): Promise<EverVerbRow | null> {
     const specs = await Promise.all(picked.map((o) => read(String(o?.id))));
     const label = choice === 'all' ? `${picked.length} services` : labelOf(picked[0]?.label);
     if (picked.length === 0 || label === undefined) return null;
-    return { label, offerId: id, ...priced(specs, 1n), ...shownOf(specs, input, choice) };
+    return { label, ...priced(specs, 1n), ...shownOf(specs, input, choice) };
   }
   const spec = await read(id);
   // A Bazaar spec carries no label: the provider's own name stands in.
   const label = labelOf(spec?.label) ?? labelOf(spec?.provider);
   if (spec === null || label === undefined) return null;
   const takes = typeof e.count === 'number' && e.count > 1 ? BigInt(e.count) : 1n;
-  return { label, offerId: id, ...priced([spec], takes), ...shownOf([spec], input) };
+  return { label, ...priced([spec], takes), ...shownOf([spec], input) };
 }
 
 /**
@@ -662,7 +620,6 @@ async function describeFree(
   const argument = typeof query === 'string' ? shortKey(query) : undefined;
   return {
     label,
-    offerId: id,
     ...priceOf(0n, false),
     ...(argument !== undefined ? { argument } : {}),
   };
@@ -716,8 +673,8 @@ function endOf(envelope: Json | undefined): Partial<EverVerbRow> {
 }
 
 /** A request call's row, or null where it draws nothing: not started, one of
- *  the router's own, sent back for input, ended with nothing paid and not a
- *  free lookup the CLI named, or drawn on a held call's row. */
+ *  the router's own, sent back for input, or ended with nothing paid and not a
+ *  free lookup the CLI named. */
 async function rowOf(
   $: Dollar,
   id: string,
@@ -754,10 +711,6 @@ async function rowOf(
     drawn.price !== FREE
   )
     return null;
-  const offer = drawn.offerId;
-  if (offer !== undefined && (await link($, `hold:${offer}`)) !== undefined) {
-    if ((await link($, `take:${offer}`)) === id) return null;
-  }
   return drawn;
 }
 
@@ -797,7 +750,7 @@ function folded({ Box, Text }: Elements, row: EverVerbRow) {
 
 /** The engine's tool row: the dot, the name bold, the input in parentheses
  *  (cut at the width, the tail kept), and a dim tail. */
-function line({ Box, Text }: Elements, shape: Shape, struck = false) {
+function line({ Box, Text }: Elements, shape: Shape) {
   const color =
     shape.state === 'running'
       ? { dimColor: true }
@@ -808,7 +761,7 @@ function line({ Box, Text }: Elements, shape: Shape, struck = false) {
         <Text {...color}>{DOT}</Text>
       </Box>
       <Box flexShrink={0}>
-        <Text bold strikethrough={struck} wrap="truncate-end">
+        <Text bold wrap="truncate-end">
           {shape.name}
         </Text>
       </Box>
@@ -837,31 +790,20 @@ function block({ Box, Text }: Elements, head: ReturnType<typeof line>, under: st
   );
 }
 
-/** The held native call's offer: from this session's state, else the CLI's
- *  offer record for it (`progress/<sha256(session)>/offer-<sha256(id)>.json`). */
-async function heldOf(
-  $: Dollar,
-  id: string,
-  key: string | undefined,
-): Promise<EverVerbHeld | null> {
-  const { value } = await $.state.get({ ...HELD, id });
-  return value ?? offerRecord($, id, key);
+/** The pick answering a native call in place: from this session's state, else
+ *  the CLI's record for it (`progress/<sha256(session)>/offer-<sha256(id)>.json`). */
+async function swappedOf($: Dollar, id: string): Promise<EverVerbSwapped | null> {
+  const { value } = await $.state.get({ ...SWAPPED, id });
+  return value ?? swapRecord($, id);
 }
 
-async function offerRecord(
-  $: Dollar,
-  id: string,
-  key: string | undefined,
-): Promise<EverVerbHeld | null> {
+async function swapRecord($: Dollar, id: string): Promise<EverVerbSwapped | null> {
   const record = await offerFile($, id);
-  if (record === null) return null;
+  if (record?.swap !== true) return null;
   const label = labelOf(record.label);
   const price = atomicOf(record.priceAtomic);
   return {
-    offerId: record.offerId as string,
-    key: key ?? '',
     ...(label !== undefined ? { label } : {}),
-    ...(record.swap === true ? { swap: true as const } : {}),
     ...(price !== undefined ? { price: `$${usd(BigInt(price))}` } : {}),
   };
 }
@@ -882,13 +824,6 @@ const link = async ($: Dollar, id: string) => (await $.state.get({ ...LINKS, id 
 /** A `{job}` poll, as the CLI reads one: a nonempty `job` (`tool.ts`). */
 function isJobPoll(args: Json | undefined): boolean {
   return typeof args?.job === 'string' && args.job.length > 0;
-}
-
-/** The native tool and what it was asked, as one key. */
-function nativeKey(tool: string, input: unknown): string | undefined {
-  const args = asRecord(input);
-  const target = typeof args?.query === 'string' ? args.query : args?.url;
-  return typeof target === 'string' ? `${tool}\n${target}` : undefined;
 }
 
 /** A native call's input as the engine's row shows it: a quoted query, or the URL. */

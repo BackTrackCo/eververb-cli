@@ -35,6 +35,7 @@ import {
   HOOK_KINDS,
   HOOK_TOOL,
   HOOK_TOOL_FIELDS,
+  RETIRED_HOOK_KINDS,
 } from './hook-tool';
 import type { HookDeps } from './hooks';
 import { launchedByPlugin, MCP_SERVER_NAME, type Harness } from './names';
@@ -773,12 +774,14 @@ export function buildRouterMcpServer(opts: RouterMcpOptions = {}): McpServer {
         "Called by the EverVerb plugin's hooks, once per routing leg, with the hook event. " +
         'Never call it yourself: to make a lookup, call `request`.',
       inputSchema: {
-        kind: z.enum(HOOK_KINDS),
+        kind: z.enum([...HOOK_KINDS, ...RETIRED_HOOK_KINDS]),
         ...Object.fromEntries(HOOK_TOOL_FIELDS.map((field) => [field, z.string().optional()])),
       },
     },
     async (args): Promise<CallToolResult> => {
-      if (isModelWorkerProcess(env)) return { content: [{ type: 'text', text: '' }] };
+      const { kind } = args;
+      if (isModelWorkerProcess(env) || kind === 'native' || kind === 'shortfall')
+        return { content: [{ type: 'text', text: '' }] };
       let response: unknown;
       try {
         const raw = eventFromToolInput(args);
@@ -791,7 +794,7 @@ export function buildRouterMcpServer(opts: RouterMcpOptions = {}): McpServer {
         // session's first prompt the transcript is not written yet, and the
         // admitted event leaves it out, which would hand back its first search.
         rememberSession({ ...raw, ...event });
-        response = await runHookKind(args.kind, event, {
+        response = await runHookKind(kind, event, {
           ...hookDepsOf(ctx, opts),
           ...(opts.observer !== undefined
             ? { walletNews: opts.observer.takeNews.bind(opts.observer) }
