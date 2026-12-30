@@ -14,9 +14,10 @@ import { SPEC_TTL_MS } from './specs';
  * offer's line keeps it here ({@link noteShown}); the `request` tool drops it
  * as soon as a call names any id that line offered ({@link markTaken}); and
  * the next routed hook leg claims, once each, every offer whose 15 minutes ran
- * out (`expired`) and, before a native WebSearch or WebFetch, every offer the
- * same agent in the same session still holds (`native_after_offer`)
- * ({@link claimIgnored}).
+ * out (`expired`) and, before a native web search or URL open in Codex, every
+ * offer the same agent in the same session still holds (`native_after_offer`)
+ * ({@link claimIgnored}). No hook sees Claude Code's own searches and fetches,
+ * so its untaken offers are reported as `expired` only.
  *
  * ONE FILE PER OFFER, FOR THE WHOLE MACHINE, so the last offers of a session
  * that ended are reported by the next leg of any session: no hook runs at a

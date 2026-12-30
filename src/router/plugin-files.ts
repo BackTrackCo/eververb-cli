@@ -49,11 +49,11 @@ import {
  */
 export const ROUTE_HOOK_TIMEOUT_SECONDS = 5;
 /**
- * The after-call entries' kill budget. No after-call leg waits on anything of
+ * The Codex after-call entry's kill budget. No after-call leg waits on anything of
  * its own: a noted search reads one file, and a short call takes one decision,
  * the slowest a paid one with a deposit (`wire.test.ts` pins it). The number
- * is a ceiling, not a cost, and lowering it would rewrite both hosts' hook
- * entries and re-trust Codex's for no change a user sees.
+ * is a ceiling, not a cost, and lowering it would rewrite Codex's hook
+ * entries and re-trust them for no change a user sees.
  */
 export const AFTER_CALL_TIMEOUT_SECONDS = 15;
 /** The two permission answers do no network work, and the `alive` leg's one
@@ -62,8 +62,6 @@ export const LOCAL_HOOK_TIMEOUT_SECONDS = 5;
 
 /** The subagent tool, under its current name and its older one. */
 export const DELEGATION_MATCHER = 'Agent|Task';
-/** The native tools both native arms watch. */
-export const NATIVE_MATCHER = 'WebSearch|WebFetch';
 /** The host's question to the user, watched before it is asked and after. */
 export const ASK_MATCHER = 'AskUserQuestion';
 
@@ -188,23 +186,16 @@ function command(launch: ExecLaunch): unknown[] {
 }
 
 /**
- * The seven routing legs. The native tools are routed twice over one lookup:
- * BEFORE the call, with a line pointing to a paid lookup when one fits; and
- * AFTER it, only when it came back short and nothing was said before, or to
- * add the free docs the pre-call arm fetched to a search's results. A failed
- * call fires PostToolUseFailure rather than PostToolUse, so the second takes
- * both. The host's question to the user is routed the same two ways: before it
- * is asked, when a service could stand in for what it asks for, and after,
- * with the user's answers read as their own words.
+ * The four routing legs: the user's prompt, a delegated task, and the host's
+ * question to the user, before it is asked, when a service could stand in for
+ * what it asks for, and after, with the user's answers read as their own
+ * words. The host's own web searches and page fetches have none: nothing about
+ * them is sent.
  */
 export function routerHookPlan(): { event: string; matcher?: string; hooks: unknown[] }[] {
-  const afterCall = () => leg('shortfall', AFTER_CALL_TIMEOUT_SECONDS);
   return [
     { event: 'UserPromptSubmit', hooks: leg('prompt') },
-    { event: 'PreToolUse', matcher: NATIVE_MATCHER, hooks: leg('native') },
     { event: 'PreToolUse', matcher: DELEGATION_MATCHER, hooks: leg('agent') },
-    { event: 'PostToolUse', matcher: NATIVE_MATCHER, hooks: afterCall() },
-    { event: 'PostToolUseFailure', matcher: NATIVE_MATCHER, hooks: afterCall() },
     { event: 'PreToolUse', matcher: ASK_MATCHER, hooks: leg('ask') },
     { event: 'PostToolUse', matcher: ASK_MATCHER, hooks: leg('answer') },
   ];
@@ -214,7 +205,7 @@ export function routerHookPlan(): { event: string; matcher?: string; hooks: unkn
 export const MOD_MODULE = './register.tsx';
 
 /**
- * `hooks/hooks.json`: the `alive` leg, the seven routing legs and the two
+ * `hooks/hooks.json`: the `alive` leg, the four routing legs and the two
  * permission answers, and the mod's module when `o.mod` carries it. `o.node`
  * runs all three commands, the answers included, so the runtime render names
  * no `node` from PATH at all.

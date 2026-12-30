@@ -38,9 +38,7 @@ export function codexRouterEvent(raw: unknown): HookEvent | null {
   return {
     kind: 'shortfall',
     ...call,
-    eventName: 'PostToolUse',
     nativeOutcome: text === '' ? { error: 'Web search returned no results' } : null,
-    savedPdf: null,
   };
 }
 

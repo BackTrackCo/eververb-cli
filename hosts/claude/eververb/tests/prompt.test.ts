@@ -1,16 +1,7 @@
 import type { On } from 'claude-code';
 import { expect, test, type TestBody } from 'claude-code/testing';
 
-import {
-  MODEL_TEXT,
-  NOW,
-  SESSION,
-  SURFACES,
-  keepOffer,
-  keepPromptOffer,
-  machine,
-  shownLines,
-} from './fixtures';
+import { MODEL_TEXT, NOW, SURFACES, keepPromptOffer, machine, shownLines } from './fixtures';
 
 const PROMPT = 'find the fastest rust async runtime';
 const LINE = '  ⎿  EverVerb offered Exa search';
@@ -66,21 +57,6 @@ test('a prompt-time offer is one dim line under the prompt, in the normal and th
   const [line] = await ui.findAll({ type: 'Text', text: LINE });
   expect(line?.props.dimColor).toBe(true);
   await ui.unmount();
-});
-
-test('a held native call draws no line under the prompt: its own row names the offer', async ($, on) => {
-  enginePrompt(on);
-  const { files } = machine(on);
-  on('tool.call', { tool: 'WebSearch' }, () => ({ deny: 'EverVerb router: call request.' }));
-  await send($, PROMPT);
-  await keepOffer(files, SESSION, 'toolu_held');
-  await $.tool.call({
-    tool: 'WebSearch',
-    tool_use_id: 'toolu_held',
-    query: PROMPT,
-    mode: 'standard',
-  });
-  for (const lines of await promptRow($, PROMPT)) expect(lines).toEqual([`> ${PROMPT}`]);
 });
 
 test('a free offer, an unlabelled one or a fallback name draws nothing', async ($, on) => {

@@ -137,7 +137,7 @@ export function tokenExpiry(token: string): number | undefined {
 }
 
 /** The link's own lifetime, when its token does not say. */
-export const LINK_LIFETIME_MS = 10 * 60_000;
+export const LINK_LIFETIME_MS = 60 * 60_000;
 /** How long past its expiry the status route still answers for a link. */
 export const STATUS_GRACE_MS = 60 * 60_000;
 
@@ -146,8 +146,9 @@ export interface RememberedLink {
   /** Lowercase wallet address the link funds. */
   address: string;
   /**
-   * Absent for a `--usdc` handoff, which has no link: it is remembered for
-   * its starting balance alone, like a hosted link, and never has a token.
+   * The link as it was shown. Absent for a `--usdc` handoff, which has no
+   * link: it is remembered for its starting balance alone, like a hosted link,
+   * and never has a token.
    */
   url?: string;
   /**

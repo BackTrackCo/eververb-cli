@@ -12,25 +12,17 @@ export type EverVerbRow = {
   price?: string;
   /** The one input the CLI says identifies the lookup, bounded. */
   argument?: string;
-  /** The offer id the call carried, which a held native call names too. */
-  offerId?: string;
   /** The envelope's `status`, once the call has ended. */
   status?: string;
   /** What left the wallet, from the envelope's `cost`, once it has ended. */
   paid?: string;
 };
 
-/** A native call the router held for an offer, or answered in place, from
- *  the CLI's offer record. */
-export type EverVerbHeld = {
-  offerId: string;
-  /** The offer's `label`, when the decision carried one. */
+/** A native call answered in place (the swap), from the CLI's offer record. */
+export type EverVerbSwapped = {
+  /** The pick's `label`, when the decision carried one. */
   label?: string;
-  /** The native tool and its search or URL, to see the same call run natively. */
-  key: string;
-  /** The offer ran in the call's place (the swap), rather than holding it. */
-  swap?: true;
-  /** The offer's price, `$0.007`, from the record. */
+  /** Its price, `$0.007`, from the record. */
   price?: string;
 };
 
@@ -83,6 +75,11 @@ export type EverVerbModelActivity = {
   tokens?: number;
   /** While running, what has settled so far; once ended, the final accounting. */
   spend?: { reservedAtomic: string; actualAtomic: string; uncertain: string[] };
+  /**
+   * While a model call streams, before its block ends: whether the model thinks (never its
+   * reasoning), writes text, or writes a tool call's input, and the end of the text, masked.
+   */
+  live?: { state: 'thinking' | 'writing' | 'tool'; name?: string; text?: string };
 };
 
 /**
@@ -168,9 +165,8 @@ declare module 'claude-code' {
   interface PluginState {
     eververb: {
       rows: StateFamily<EverVerbRow>;
-      held: StateFamily<EverVerbHeld>;
-      /** `hold:<offer id>` and `take:<offer id>`: the held native call and the
-       *  request call taking it up; `ran:<key>`: a native call that ran. */
+      swapped: StateFamily<EverVerbSwapped>;
+      /** `quote:<quote id>`: the request call whose quote an approve call runs. */
       links: StateFamily<string>;
       /** By the SHA-256 of a prompt: the label of the paid offer the CLI made
        *  on it, or '' when it made none. */

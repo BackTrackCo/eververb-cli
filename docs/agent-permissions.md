@@ -86,7 +86,7 @@ Bash(eververb config prefer:*)
 
 `block` only ever takes something away from what EverVerb offers on its own, and `prefer` only reorders services you already allow. `unblock`, `only`, `reset`, `set`, `speed` and `replacement` stay behind your host's normal permission prompt, because each can widen what EverVerb offers on its own or what it runs without asking. Do not add `Bash(eververb config:*)`: it covers all of them. When you ask for a change yourself, EverVerb asks no second question; your host's prompt is the only one, and when you decline it nothing is saved. EverVerb installs none of these rules.
 
-"Run EverVerb's picks automatically" (`eververb config replacement on`) is off by default. With it on, in Claude Code with the EverVerb plugin, a WebSearch or WebFetch your main assistant is about to make can be answered in place by the service EverVerb's router picks for it, within your settings and spending limits; a call over a limit is offered as usual and asks you first. Each one is a charge you are not asked about separately, so it names the service, its price and the search or fetch it replaced, and the paid ledger marks it `via: "swap"`. Codex and other agents keep getting ordinary offers.
+"Run EverVerb's picks automatically" (`eververb config replacement on`) is off by default. With it on, in Claude Code with the EverVerb plugin, a WebSearch or WebFetch your main assistant is about to make can be answered in place by the service EverVerb's router picks for it, within your settings and spending limits; a call over a limit runs as your assistant's own search or fetch. Each one is a charge you are not asked about separately, so it names the service, its price and the search or fetch it replaced, and the paid ledger marks it `via: "swap"`. It is the only time a Claude Code search or fetch reaches EverVerb: with it off, EverVerb does not see them. Codex and other agents keep getting ordinary offers.
 
 ## Your own accounts
 
@@ -106,7 +106,7 @@ Bash(eververb usage:*)
 
 ## What the hooks send
 
-Routing sends the current prompt and at most six earlier messages, bounded to 16 KiB after known-secret masking. It excludes tool-result bodies and harness metadata. Search terms, URLs, delegated tasks, questions and your answers can also be routed with that context. Shortfall reports include status, size or error, never the fetched page or search results. Pasted text may be marked separately, but still reaches the router. Known-secret masking reduces exposure; it cannot identify every secret. This masking applies to routing.
+Routing sends the current prompt and at most six earlier messages, bounded to 16 KiB after known-secret masking. It excludes tool-result bodies and harness metadata. Delegated tasks, questions and your answers can also be routed with that context. Search terms and URLs are routed only in Codex, or in Claude Code when EverVerb's picks run automatically. Codex reports a search or fetch that came back short by its status, size or error, never the page or the results. Pasted text may be marked separately, but still reaches the router. Known-secret masking reduces exposure; it cannot identify every secret. This masking applies to routing.
 
 For a turn containing links, EverVerb reads the repository's Git remote hosts locally to mark matching links as your own, so the router can leave them to native tools. It sends those already-present links with that classification, not the Git config or remote credentials.
 

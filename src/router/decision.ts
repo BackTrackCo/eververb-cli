@@ -1032,13 +1032,6 @@ const IdentitiesResponseSchema = z.object({
 });
 export type IdentitiesResponse = z.infer<typeof IdentitiesResponseSchema>;
 
-/** A hook answer reread from disk (`decided.ts`), held to the same schema as
- *  the router's: anything else reads as absent. */
-export function parseHookResponse(value: unknown): HookResponse | undefined {
-  const parsed = HookResponseSchema.safeParse(value);
-  return parsed.success ? parsed.data : undefined;
-}
-
 /** The identities read reread from disk (`identities.ts`), held to the same
  *  schema as the router's answer: anything else reads as absent. */
 export function parseIdentities(value: unknown): IdentitiesResponse | undefined {
