@@ -19,10 +19,10 @@ describe('hookToolInput', () => {
       permission_mode: '${permission_mode}',
       prompt: '${prompt}',
     });
-    expect(Object.keys(hookToolInput('shortfall'))).toEqual(
-      expect.arrayContaining(['tool_input', 'tool_response', 'error', 'is_interrupt']),
+    expect(Object.keys(hookToolInput('answer'))).toEqual(
+      expect.arrayContaining(['tool_input', 'tool_response']),
     );
-    expect(Object.keys(hookToolInput('native'))).not.toContain('tool_response');
+    expect(Object.keys(hookToolInput('agent'))).not.toContain('tool_response');
     for (const kind of HOOK_KINDS) expect(hookToolInput(kind).kind).toBe(kind);
   });
 });
@@ -30,31 +30,26 @@ describe('hookToolInput', () => {
 describe('eventFromToolInput', () => {
   it('parses the JSON fields back, drops empty ones, and the handlers decode the event', () => {
     const event = eventFromToolInput({
-      kind: 'shortfall',
-      hook_event_name: 'PostToolUseFailure',
+      kind: 'agent',
+      hook_event_name: 'PreToolUse',
       session_id: 'sess-1',
       transcript_path: '',
       cwd: '/work',
-      tool_name: 'WebFetch',
-      tool_input: JSON.stringify({ url: 'https://x.test/a' }),
+      tool_name: 'Agent',
+      tool_input: JSON.stringify({ prompt: 'Find the release date of Tokio 1.0' }),
       tool_use_id: 'toolu_1',
       agent_id: '',
       agent_type: '',
-      tool_response: '',
-      error: 'getaddrinfo ENOTFOUND x.test',
-      is_interrupt: 'false',
     });
     expect(event).toEqual({
-      hook_event_name: 'PostToolUseFailure',
+      hook_event_name: 'PreToolUse',
       session_id: 'sess-1',
       cwd: '/work',
-      tool_name: 'WebFetch',
-      tool_input: { url: 'https://x.test/a' },
+      tool_name: 'Agent',
+      tool_input: { prompt: 'Find the release date of Tokio 1.0' },
       tool_use_id: 'toolu_1',
-      error: 'getaddrinfo ENOTFOUND x.test',
-      is_interrupt: false,
     });
-    expect(decodeEvent(event)).toMatchObject({ kind: 'shortfall', tool: 'WebFetch' });
+    expect(decodeEvent(event)).toMatchObject({ kind: 'delegation' });
   });
 
   it('keeps a JSON field that does not parse as the string it is', () => {

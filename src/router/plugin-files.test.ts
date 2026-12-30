@@ -150,11 +150,10 @@ describe('the mod', () => {
 });
 
 describe("the plugin's hooks", () => {
-  it('carry the seven routing legs as mcp_tool calls on the plugin server, with the same inputs and timeouts', () => {
+  it('carry the four routing legs as mcp_tool calls on the plugin server, with the same inputs and timeouts', () => {
     const { hooks } = renderPluginHooks();
     expect(hooks.UserPromptSubmit).toEqual([{ hooks: leg('prompt') }]);
     expect(hooks.PreToolUse).toEqual([
-      { matcher: 'WebSearch|WebFetch', hooks: leg('native') },
       { matcher: 'Agent|Task', hooks: leg('agent') },
       { matcher: 'AskUserQuestion', hooks: leg('ask') },
       { matcher: 'mcp__plugin_eververb_router__hook', hooks: command(DENY_HOOK) },
@@ -163,13 +162,9 @@ describe("the plugin's hooks", () => {
         hooks: command(ALLOW_HOOK),
       },
     ]);
-    expect(hooks.PostToolUse).toEqual([
-      { matcher: 'WebSearch|WebFetch', hooks: leg('shortfall', 15) },
-      { matcher: 'AskUserQuestion', hooks: leg('answer') },
-    ]);
-    expect(hooks.PostToolUseFailure).toEqual([
-      { matcher: 'WebSearch|WebFetch', hooks: leg('shortfall', 15) },
-    ]);
+    expect(hooks.PostToolUse).toEqual([{ matcher: 'AskUserQuestion', hooks: leg('answer') }]);
+    // The host's own web searches and page fetches are never sent.
+    expect(JSON.stringify(hooks)).not.toMatch(/WebSearch|WebFetch/);
     expect(PLUGIN_SERVER).toBe('plugin:eververb:router');
   });
 
