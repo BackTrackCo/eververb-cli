@@ -1346,6 +1346,23 @@ describe('a free answer on a machine with no wallet', () => {
  * served, and only alone.
  */
 describe('settings discovery and the decide form', () => {
+  it('tells only Codex to expect a line on its own searches', async () => {
+    for (const harness of ['claude', 'codex'] as const) {
+      const server = buildRouterMcpServer({ dataDir: dir, harness, handlerDeps: { cwd: dir } });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: 'test', version: '0.0.0' });
+      await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+      try {
+        const said = client.getInstructions() ?? '';
+        expect(said).toContain('A line comes at the start of a turn');
+        expect(said.includes('in place of a WebSearch or WebFetch call')).toBe(harness === 'codex');
+      } finally {
+        await client.close();
+        await server.close();
+      }
+    }
+  });
+
   it('names eververb config in the server instructions and the tool description', async () => {
     const server = buildRouterMcpServer({ dataDir: dir, handlerDeps: { cwd: dir } });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

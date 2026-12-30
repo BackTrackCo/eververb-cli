@@ -1403,7 +1403,12 @@ export async function runConfigReplacement(
             'In Claude Code, EverVerb now runs its pick in place of a web search or page fetch, and says what it ran and what it cost. Your limits still apply.',
           ],
         }
-      : { done: 'Automatic picks off', said: ['EverVerb goes back to offering its picks first.'] };
+      : {
+          done: 'Automatic picks off',
+          said: [
+            'In Claude Code, your agent runs its own web searches and page fetches again, and EverVerb does not see them.',
+          ],
+        };
   return answer(
     {
       operation: 'replacement',
