@@ -6,7 +6,7 @@ import {
   runShortfallHook,
   type HookDeps,
 } from './hooks';
-import type { HookKind } from './hook-tool';
+import type { CodexHookKind, HookKind } from './hook-tool';
 import { noticeFor, settleCurrent } from './notice-markers';
 import { WALLET_UNLOCKED } from './wallet-reasons';
 
@@ -32,7 +32,7 @@ function sessionIdOf(event: unknown): string | null {
  * time is never handed lines another leg holds.
  */
 export async function runHookKind(
-  kind: HookKind,
+  kind: HookKind | CodexHookKind,
   event: unknown,
   hookDeps: HookDeps,
 ): Promise<unknown | null> {

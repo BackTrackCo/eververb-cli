@@ -415,6 +415,18 @@ describe('Codex routing through the router', () => {
     );
   });
 
+  it('does not offer after a call it already redirected', async () => {
+    const { fetchImpl, bodies } = router(paidOffer);
+    const call = { ...native, tool_use_id: 'call-r', cwd: dir, transcript_path: transcript };
+    expect((await runNativeHook(call, codexDeps(fetchImpl))).response).not.toBeNull();
+    const after = await runShortfallHook(
+      { ...call, hook_event_name: 'PostToolUse', tool_response: '' },
+      codexDeps(fetchImpl),
+    );
+    expect(after).toMatchObject({ response: null, alreadyOffered: true });
+    expect(bodies).toHaveLength(1);
+  });
+
   /** The free docs lookup before a search, from the shared fixture. */
   const freeNote = fixture('wire-hook-execute-note.json') as { decision: { id: string } };
 

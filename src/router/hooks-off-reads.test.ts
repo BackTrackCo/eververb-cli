@@ -21,8 +21,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   };
 });
 
-const { runDelegationHook, runNativeHook, runPromptHook, runShortfallHook } =
-  await import('./hooks');
+const { runDelegationHook, runNativeHook, runPromptHook } = await import('./hooks');
 
 let dir: string;
 let repo: string;
@@ -47,7 +46,7 @@ async function setEnabled(enabled: boolean): Promise<void> {
   await writeFile(join(repo, '.tenjin', 'config.json'), JSON.stringify({ router: { enabled } }));
 }
 
-/** Every hook that reads the transcript: prompt, pre-call, shortfall and delegation. */
+/** Every hook that reads the transcript: prompt, pre-call and delegation. */
 async function fireAll(): Promise<number> {
   let calls = 0;
   const fetchImpl = (async () => {
@@ -65,10 +64,6 @@ async function fireAll(): Promise<number> {
   const search = { ...base, tool_name: 'WebSearch', tool_input: { query: 'btc price today' } };
   await runPromptHook({ ...base, prompt: 'btc price today' }, deps);
   await runNativeHook({ ...search, hook_event_name: 'PreToolUse' }, deps);
-  await runShortfallHook(
-    { ...search, hook_event_name: 'PostToolUse', tool_response: { results: [] } },
-    deps,
-  );
   await runDelegationHook(
     {
       ...base,
@@ -108,7 +103,7 @@ describe('a hook in a directory where the router is off', () => {
   // above is watching the reader and not nothing.
   it('opens it on every hook when the router is on', async () => {
     await setEnabled(true);
-    expect(await fireAll()).toBe(4);
-    expect(opened.filter((path) => path === transcript)).toHaveLength(4);
+    expect(await fireAll()).toBe(3);
+    expect(opened.filter((path) => path === transcript)).toHaveLength(3);
   });
 });

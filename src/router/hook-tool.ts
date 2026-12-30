@@ -3,14 +3,18 @@
  * tool of the session's own `eververb mcp` for each routing leg, with the event's
  * fields substituted into the entry's `input` (`${session_id}` and so on): a
  * string field arrives as written, an object one (`tool_input`,
- * `tool_response`) as its JSON text, a boolean as `true` or `false`, and a
+ * `tool_response`) as its JSON text, and a
  * field the event lacks as an empty string. This turns that back into the
  * event the handlers already read, and spells the `input` `install` writes.
  */
 
 /** The routing legs, one per hook entry `install` writes. */
-export const HOOK_KINDS = ['prompt', 'native', 'shortfall', 'agent', 'answer'] as const;
+export const HOOK_KINDS = ['prompt', 'agent', 'answer'] as const;
 export type HookKind = (typeof HOOK_KINDS)[number];
+
+/** The web search and page fetch legs an earlier plugin registered. A session
+ *  that loaded it can still send them after an update: they answer nothing. */
+export const RETIRED_HOOK_KINDS = ['native', 'shortfall'] as const;
 
 /** The tool `eververb mcp` registers for the hook entries. */
 export const HOOK_TOOL = 'hook';
@@ -27,14 +31,12 @@ const CALL = ['tool_name', 'tool_input', 'tool_use_id', 'agent_id', 'agent_type'
 
 const FIELDS: Record<HookKind, readonly string[]> = {
   prompt: [...COMMON, 'prompt'],
-  native: [...COMMON, ...CALL],
   agent: [...COMMON, ...CALL],
   answer: [...COMMON, ...CALL, 'tool_response'],
-  shortfall: [...COMMON, ...CALL, 'tool_response', 'error', 'is_interrupt'],
 };
 
-/** Fields whose value is an object or a boolean, sent as JSON text. */
-const JSON_FIELDS = new Set(['tool_input', 'tool_response', 'is_interrupt']);
+/** Fields whose value is an object, sent as JSON text. */
+const JSON_FIELDS = new Set(['tool_input', 'tool_response']);
 
 /** The `input` of one leg's `mcp_tool` entry. */
 export function hookToolInput(kind: HookKind): Record<string, string> {
