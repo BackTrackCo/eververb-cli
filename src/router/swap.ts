@@ -10,8 +10,7 @@ import { costLines, runRequestTool, type RequestToolDeps, type RequestToolResult
  * request tool's `decide` form about a native WebSearch or WebFetch before it
  * runs (`hosts/claude/eververb/hooks/register.tsx`). The answer is the lookup's
  * own result, marked `via: "swap"`, or a hand-back, after which the native
- * call takes the host's ordinary route (the pre-call hook, which offers from
- * the answer already got: `decided.ts`).
+ * call runs as usual.
  *
  * IT RUNS ONLY WHEN EVERY CONDITION HOLDS, in this order:
  *
@@ -21,7 +20,7 @@ import { costLines, runRequestTool, type RequestToolDeps, type RequestToolResult
  *    from this call's own search or URL, which the server sends only while
  *    automatic use is on and the pick fits its provider scope.
  * 3. It would run without approval within the limits and the balance; an
- *    over-limit price hands back, and its offer asks as usual.
+ *    over-limit price hands back, and the native call runs.
  * 4. The switch, read again now, is still on.
  * 5. Nothing else holds this call's redirect claim (dedupe).
  *

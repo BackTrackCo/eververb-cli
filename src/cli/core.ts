@@ -897,7 +897,7 @@ function registerConfigRules(config: Command, reg: Registration): void {
   addGlobalFlags(config.command('replacement <state>'))
     .summary("run EverVerb's picks automatically: on or off")
     .description(
-      "Run EverVerb's pick in place of your agent's web search or page fetch, within your limits, instead of offering it first. Claude Code with the EverVerb plugin only; off by default.",
+      "Run EverVerb's pick in place of your agent's web search or page fetch, within your limits. Claude Code with the EverVerb plugin only; off by default.",
     )
     .option('--provider <name>', 'only when EverVerb picks this provider (repeatable)', collect)
     .option('--all-providers', 'for any allowed provider')

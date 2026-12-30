@@ -29,13 +29,11 @@ import {
   type HookResponse,
   type OfferSpec,
 } from './decision';
-import { keepDecided, takeDecided, type Decided } from './decided';
 import { canSign, type SignVerdict } from './eligibility';
 import { unpaidSentence, type RouteFor } from './fee';
 import { termsNotice } from './terms-notice';
 import { noticeCleared, noticeFor } from './notice-markers';
 import { agentFixFor } from './wallet-reasons';
-import { readsAsEmptyPage, savedPdfOf } from './fetch-result';
 import { GATE_TIMEOUT_MS, UNPAID_GATE_TIMEOUT_MS } from './gate';
 import {
   clearRouterMemo,
@@ -131,18 +129,6 @@ const NativeEventSchema = z.object({
   ...NativeCallFields,
 });
 
-const ShortfallEventSchema = z.object({
-  hook_event_name: z.enum(['PostToolUse', 'PostToolUseFailure']),
-  ...NativeCallFields,
-  /** PostToolUse only: WebFetch's `{bytes, code, codeText, result, durationMs}`,
-   *  or WebSearch's `{query, results, durationSeconds, searchCount}`. */
-  tool_response: z.unknown().optional(),
-  /** PostToolUseFailure only: the failed call's own error, such as
-   *  `getaddrinfo ENOTFOUND x.test`. */
-  error: z.unknown().optional(),
-  is_interrupt: z.boolean().optional(),
-});
-
 /** Before the host asks the user: its questions and their options. */
 const AskEventSchema = z.object({
   hook_event_name: z.literal('PreToolUse').optional(),
@@ -207,15 +193,10 @@ export type HookEvent =
       cwd?: string;
     }
   | ({
+      /** A Codex search or URL open that ran (`codex-event.ts`). */
       kind: 'shortfall';
-      eventName: 'PostToolUse' | 'PostToolUseFailure';
       /** What the harness reported, when it was a shortfall; null means none. */
       nativeOutcome: NativeOutcome | null;
-      /** The user's Esc or an abort cut the call (`is_interrupt`). */
-      interrupted?: true;
-      /** Where a WebFetch saved the PDF it fetched ({@link savedPdfOf}); null
-       *  for anything else. */
-      savedPdf: string | null;
     } & NativeCall)
   | {
       kind: 'delegation';
@@ -233,22 +214,11 @@ export type HookEvent =
  * THE ONLY READER OF A HARNESS FIELD. `session_id`, `transcript_path`,
  * `prompt`, `tool_name`, `tool_input` (its `query`, `url`, `prompt`,
  * `subagent_type` and `questions`), `tool_use_id`, `agent_id`, `agent_type`,
- * `cwd`, `tool_response` (and its `answers`) and `error` are Claude Code's names; everything past this
+ * `cwd` and `tool_response` (its `answers`) are Claude Code's names; everything past this
  * function reads {@link HookEvent}, so a second harness is a second decoder
  * rather than a change to each arm. `null` is an event no arm handles.
  */
 export function decodeEvent(raw: unknown): HookEvent | null {
-  const shortfall = ShortfallEventSchema.safeParse(raw);
-  if (shortfall.success) {
-    return {
-      kind: 'shortfall',
-      eventName: shortfall.data.hook_event_name,
-      nativeOutcome: shortfallOf(shortfall.data),
-      ...(shortfall.data.is_interrupt === true ? { interrupted: true as const } : {}),
-      savedPdf: savedPdfIn(shortfall.data),
-      ...nativeCallOf(shortfall.data),
-    };
-  }
   const native = NativeEventSchema.safeParse(raw);
   if (native.success) return { kind: 'native', ...nativeCallOf(native.data) };
   const answer = AnswerEventSchema.safeParse(raw);
@@ -368,15 +338,6 @@ function answersOf(response: unknown, input: Record<string, unknown>): string | 
   return null;
 }
 
-/** WebFetch's `result`, when it names the PDF it saved whole. */
-function savedPdfIn(event: z.infer<typeof ShortfallEventSchema>): string | null {
-  if (event.hook_event_name !== 'PostToolUse' || event.tool_name !== 'WebFetch') return null;
-  const response = event.tool_response;
-  if (response === null || typeof response !== 'object' || Array.isArray(response)) return null;
-  const result = (response as { result?: unknown }).result;
-  return typeof result === 'string' ? savedPdfOf(result, event.session_id) : null;
-}
-
 function optional<K extends string>(key: K, value: string | undefined): Partial<Record<K, string>> {
   return value === undefined ? {} : ({ [key]: value } as Record<K, string>);
 }
@@ -389,8 +350,8 @@ export type PromptSkip = 'slash' | 'acknowledgement' | 'handback';
 /**
  * Prompts that cannot need a lookup, decided locally with no network call. Any
  * OTHER short prompt still goes to the backend: `2^1000`, a bare URL and a task
- * typed without spaces can all need one, and a computation has no later
- * WebSearch or WebFetch hook to recover a skipped classification.
+ * typed without spaces can all need one, and no later hook recovers a skipped
+ * classification.
  */
 export function promptSkipReason(prompt: string): PromptSkip | null {
   const trimmed = prompt.trim();
@@ -431,11 +392,6 @@ const ONE_BLOCK =
 const ONE_BLOCK_QUESTION =
   'If this does not cover it, ask your question again: you will not be redirected twice in a row for the same question.';
 
-/** The free line after WebFetch saved a PDF its summary could not read. */
-function savedPdfHint(path: string): string {
-  return `${HINT_SOURCE}: WebFetch's summary cannot read a PDF, but it saved this one whole to ${path}. Read that file for its text, free (pass pages, such as "1-10", for a long one).`;
-}
-
 /** Where the offer sits after the free tool came back short. */
 function shortfallOffer(tool: 'WebSearch' | 'WebFetch', hint: string, host: Harness): string {
   return `${HINT_SOURCE}: your ${tool} call came back short. Optional: ${toolNamed(hint, host)}`;
@@ -444,95 +400,6 @@ function shortfallOffer(tool: 'WebSearch' | 'WebFetch', hint: string, host: Harn
 /** Where a free lookup noted before a search sits, once the search has run. */
 function noteLine(line: string, host: Harness): string {
   return `${HINT_SOURCE}: your WebSearch call ran. Optional: ${toolNamed(line, host)}`;
-}
-
-/**
- * A WebFetch body smaller than this is empty for any purpose a reader has. The
- * smallest real page measured, example.com (a heading and two sentences),
- * reports 559 bytes; a 404 and x.com's blocked read both report 0. Sixty-four
- * bytes has no room for one sentence of content, so nothing a person would
- * call a page falls under it.
- */
-export const NEAR_EMPTY_BYTES = 64;
-
-/**
- * DID THE FREE TOOL FALL SHORT, decided from the harness's own report and
- * nothing else: no model, no network call. Only clear signals count, and
- * everything else is `null`, which means the router is never asked:
- *
- * - a failed call (PostToolUseFailure), unless the user interrupted it;
- * - WebFetch refused or failing upstream: 401, 402, 403, 429 or any 5xx. A
- *   404 or 410 is not one: a page that is missing is missing for a paid
- *   reader too;
- * - WebFetch answering 2xx, or no code, with under {@link NEAR_EMPTY_BYTES};
- * - WebFetch answering 2xx, or no code, whose summary says the page had no
- *   main content (`reason: 'no_main_content'`, {@link readsAsEmptyPage}): a
- *   JavaScript app's title, a video page's footer. Both are 200s with tens of
- *   kilobytes, so the size never caught them;
- * - WebSearch answering with no result links at all.
- *
- * A search that returned unrelated links is NOT one: it looks exactly like a
- * good search from here, and guessing would put the router on every call.
- * Nor is a PDF WebFetch saved whole: its summary fails, but `Read` opens the
- * file for free ({@link savedPdfOf}).
- */
-export function shortfallOf(event: {
-  hook_event_name: 'PostToolUse' | 'PostToolUseFailure';
-  session_id: string;
-  tool_name: 'WebSearch' | 'WebFetch';
-  tool_response?: unknown;
-  error?: unknown;
-  is_interrupt?: boolean;
-}): NativeOutcome | null {
-  if (event.hook_event_name === 'PostToolUseFailure') {
-    if (event.is_interrupt === true) return null;
-    // Neither masked nor cut here: seal() does both, in that order.
-    const error = typeof event.error === 'string' ? event.error.trim() : '';
-    return error.length > 0 ? { error } : null;
-  }
-  const response = event.tool_response;
-  if (response === null || typeof response !== 'object' || Array.isArray(response)) return null;
-  const fields = response as Record<string, unknown>;
-  if (event.tool_name === 'WebFetch') {
-    const code = wholeNumber(fields.code, 999);
-    const bytes = wholeNumber(fields.bytes, Number.MAX_SAFE_INTEGER);
-    const outcome = {
-      ...(code !== undefined ? { code } : {}),
-      ...(bytes !== undefined ? { bytes } : {}),
-    };
-    if (code !== undefined && isShortStatus(code)) return outcome;
-    const success = code === undefined || (code >= 200 && code < 300);
-    if (!success) return null;
-    if (bytes !== undefined && bytes < NEAR_EMPTY_BYTES) return outcome;
-    const result = typeof fields.result === 'string' ? fields.result : '';
-    // A PDF it saved is read for free (`runShortfallHook`), never paid for.
-    if (savedPdfOf(result, event.session_id) !== null) return null;
-    return readsAsEmptyPage(result) ? { ...outcome, reason: 'no_main_content' } : null;
-  }
-  const results = fields.results;
-  if (!Array.isArray(results)) return null;
-  const linked = results.some(
-    (entry) =>
-      entry !== null &&
-      typeof entry === 'object' &&
-      Array.isArray((entry as { content?: unknown }).content) &&
-      (entry as { content: unknown[] }).content.length > 0,
-  );
-  return linked ? null : { error: 'Web search returned no results' };
-}
-
-/** The statuses a paid reader can get past: auth walls, paywalls, bot blocks,
- *  rate limits and upstream failures. Every other 4xx is the page's answer. */
-const SHORT_STATUSES = new Set([401, 402, 403, 429]);
-
-function isShortStatus(code: number): boolean {
-  return SHORT_STATUSES.has(code) || (code >= 500 && code <= 599);
-}
-
-function wholeNumber(value: unknown, max: number): number | undefined {
-  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= max
-    ? value
-    : undefined;
 }
 
 function delegationOffer(hint: string): string {
@@ -952,8 +819,6 @@ export interface ShortfallHookOutcome extends NativeHookOutcome {
   /** The pre-call arm noted a free lookup on this call, and its line was
    *  shown. Never a shortfall offer as well. */
   noted?: true;
-  /** WebFetch saved a PDF whole, and the agent was pointed at it, free. */
-  savedPdf?: true;
 }
 
 type ExecuteDecision = Extract<HookDecision, { action: 'execute' }>;
@@ -1037,10 +902,6 @@ async function routeNativeCall(
     /** The pre-call arm's: this is a native call, so an offer this agent was
      *  shown and has not taken was ignored for it. */
     native?: boolean;
-    /** The answer the swap already got for this very call ({@link
-     *  decideSwap}): used as the router's answer, so one search is never
-     *  decided, or charged a routing fee, twice. */
-    recorded?: Decided;
   } = {},
 ): Promise<
   | { offer: OfferDecision; free?: undefined }
@@ -1077,18 +938,11 @@ async function routeNativeCall(
     await footer.close(null, { withheld: 'already redirected once' });
     return { offer: null, outcome: { response: null, alreadyRedirected: true } };
   }
-  const { recorded } = opts;
-  const sealed =
-    recorded === undefined
-      ? await sealNative(event, pending, router, deps, nativeOutcome)
-      : undefined;
+  const sealed = await sealNative(event, pending, router, deps, nativeOutcome);
   if (sealed === null) return { offer: null, outcome: { response: null } };
   const footer = await openFooter(deps, event.sessionId, opts.operation ?? 'search', event);
   const deadline = gateDeadline(deps);
-  const outcome =
-    sealed !== undefined
-      ? await decide(sealed, deps, router, event.sessionId, deadline, footer)
-      : fromRecorded(recorded!, router, footer, deps);
+  const outcome = await decide(sealed, deps, router, event.sessionId, deadline, footer);
   if (!isOffer(outcome)) {
     await footer.close(outcome);
     return {
@@ -1170,26 +1024,6 @@ async function sealNative(
   return sealed;
 }
 
-/** The swap's kept answer, as this leg's own: its unpaid fee said again, and
- *  held to the rules saved now like a fresh one. */
-function fromRecorded(
-  recorded: Decided,
-  router: RouterHere,
-  footer: {
-    unpaid: (why: string) => void;
-    answered: (answer: Pick<HookResponse, 'settingsHash'>) => void;
-  },
-  deps: HookDeps,
-): HookDecision | null {
-  if (recorded.unpaid !== undefined) footer.unpaid(recorded.unpaid);
-  const { answer } = recorded;
-  if (answer === null) return null;
-  const warn = deps.warn ?? ((line: string) => process.stderr.write(`${line}\n`));
-  if (!decidedUnder(answer, router, warn)) return null;
-  footer.answered(answer);
-  return answer.decision;
-}
-
 /** What the swap's decision came to: the call to run in the native call's
  *  place, or why the call goes back to the host's own flow. */
 export type SwapDecision =
@@ -1223,19 +1057,17 @@ export type SwapDecision =
 
 /**
  * THE SWAP'S DECISION, for a host that can answer a WebSearch or WebFetch in
- * place (`router.nativeReplacement: when-routed`, the Claude Code mod). The
- * same route the pre-call hook takes: the switch, the transcript, the hook
+ * place (`router.nativeReplacement: when-routed`, the Claude Code mod), and the
+ * only time a Claude Code search or fetch is routed. The same route the Codex
+ * pre-call hook takes: the switch, the transcript, the hook
  * body (so the gate's confidence floor applies), the user's settings and the
  * spend check. On top of it, only an answer that carries `bound` (the offer
  * id and the complete input the router built from this call's own search or
  * URL, sent only while automatic use is on and the pick fits its provider
  * scope) can run in place. The input is never built, parsed or edited here.
  *
- * Anything else HANDS THE CALL BACK, and the answer is kept for it
- * ({@link keepDecided}): the pre-call hook then offers from it, as it would
- * have, without asking again. An over-limit price hands back too, so its
- * offer takes the ordinary approval path. The main agent only: a subagent's
- * call takes the ordinary route.
+ * Anything else HANDS THE CALL BACK, an over-limit price included, and it runs
+ * natively. The main agent only: a subagent's call always runs natively.
  */
 export async function decideSwap(raw: unknown, deps: HookDeps): Promise<SwapDecision> {
   if (hostOf(deps) !== 'claude') return { handback: 'this host cannot run a pick in place' };
@@ -1268,18 +1100,7 @@ export async function decideSwap(raw: unknown, deps: HookDeps): Promise<SwapDeci
   if (sealed === null) return { handback: 'not routed' };
   const footer = await openFooter(deps, event.sessionId, 'search', event);
   const deadline = gateDeadline(deps);
-  let kept: Decided = { answer: null };
-  const outcome = await decide(sealed, deps, router, event.sessionId, deadline, {
-    unpaid: (why) => {
-      kept = { ...kept, unpaid: why };
-      footer.unpaid(why);
-    },
-    answered: (answer) => {
-      kept = { ...kept, answer };
-      footer.answered(answer);
-    },
-  });
-  await keepDecided(deps.dataDir, session, toolUseId, target, kept, deps.now?.());
+  const outcome = await decide(sealed, deps, router, event.sessionId, deadline, footer);
   const back = async (why: string): Promise<SwapDecision> => {
     await footer.close(outcome, isOffer(outcome) ? { withheld: why } : undefined);
     return { handback: why };
@@ -1305,7 +1126,6 @@ export async function decideSwap(raw: unknown, deps: HookDeps): Promise<SwapDeci
     if (operationBound === undefined || outcome.choices !== undefined) {
       return back('no input to run in place');
     }
-    await storeOffer(deps.dataDir, outcome, kept.answer?.settingsHash);
     await footer.close(outcome);
     return {
       offer: outcome,
@@ -1329,7 +1149,7 @@ export async function decideSwap(raw: unknown, deps: HookDeps): Promise<SwapDeci
     return back('no input to run in place');
   }
   // ONLY A CALL THAT WOULD RUN ON ITS OWN: over a limit, or a wallet that
-  // cannot pay, goes back to the offer, whose request asks for approval.
+  // cannot pay, goes back and runs natively.
   const vetted = await vetOffer(outcome, deps, deadline, false);
   if (vetted.withheld !== undefined) return back(vetted.withheld);
   // Kept like a shown offer's: the spec `request({id, input})` runs, with the
@@ -1347,8 +1167,9 @@ export async function decideSwap(raw: unknown, deps: HookDeps): Promise<SwapDeci
 }
 
 /**
- * The native leg (PreToolUse on `WebSearch|WebFetch`), run by `eververb mcp`'s
- * `hook` tool. PER-LOOKUP ROUTING BEFORE THE CALL, exactly as main: a clear
+ * The native leg (PreToolUse on Codex's `webrun`), run by `eververb mcp`'s
+ * `hook` tool. Claude Code's own searches and fetches have no such leg.
+ * PER-LOOKUP ROUTING BEFORE THE CALL, exactly as main: a clear
  * offer denies the native call with the server's hint as the reason, carrying
  * the id so the redirected call runs the decision just made. Anything else,
  * including silence, a slow backend and a `needs_input`, lets the call run with
@@ -1391,13 +1212,7 @@ export async function runNativeHook(raw: unknown, deps: HookDeps): Promise<Nativ
   const targets = [...new Set((event.targets ?? [event.pending]).map(redirectTarget))];
   const session = localSession(event.sessionId, deps);
   const claim = (t: string) => claimRedirect(deps.dataDir, session, event.agentId, t, deps.now?.());
-  // THE SWAP HANDED THIS CALL BACK: its answer stands, and is not asked for again.
-  const recorded =
-    event.toolUseId !== undefined && event.agentId === undefined
-      ? await takeDecided(deps.dataDir, session, event.toolUseId, target, deps.now?.())
-      : undefined;
   const routed = await routeNativeCall(event, event.pending, deps, {
-    ...(recorded !== undefined ? { recorded } : {}),
     passFree: true,
     native: true,
     repeated: async () => {
@@ -1549,22 +1364,20 @@ export async function runAskHook(raw: unknown, deps: HookDeps): Promise<NativeHo
 }
 
 /**
- * The shortfall leg (PostToolUse and PostToolUseFailure on
- * `WebSearch|WebFetch`), run by `eververb mcp`'s `hook` tool. THE FREE TOOL HAS
+ * The shortfall leg (PostToolUse on Codex's `webrun`), run by `eververb mcp`'s
+ * `hook` tool. THE FREE TOOL HAS
  * ALREADY RUN, and a result that is fine ends here: no router call, no footer,
- * no added latency. Only a clear shortfall ({@link shortfallOf}) asks for one
+ * no added latency. Only a clear shortfall (`codex-event.ts`) asks for one
  * routing decision, with what the harness reported riding in the packet as
  * `nativeOutcome`, and only an offer (`execute` or `discovered`) says anything.
- * A call the pre-call arm already redirected is not offered on again. Two lines
- * ask the router nothing: a PDF WebFetch saved whole, where the agent is
- * pointed at the file, and a noted search.
+ * A call the pre-call arm already redirected is not offered on again. A noted
+ * search asks the router nothing.
  *
  * A SEARCH THE PRE-CALL ARM NOTED A FREE LOOKUP ON gets that line now, read
- * from disk, framed as the option it is, under this event's own name, and the
+ * from disk, framed as the option it is, and the
  * router is not asked: the note already names the service it picked for this
  * search, so a call shows one line at most, and its untaken record is kept
- * here, where it is shown (`untaken.ts`). An interrupted call gets nothing,
- * since the agent never read a result for it to follow.
+ * here, where it is shown (`untaken.ts`).
  *
  * A server that does not know `nativeOutcome` yet refuses the packet; that is
  * a failed decision like any other, so the hook stays silent.
@@ -1585,7 +1398,6 @@ export async function runShortfallHook(
           deps.now?.(),
         );
   if (note !== null) {
-    if (event.interrupted === true) return { response: null };
     await noteShown(
       deps.dataDir,
       {
@@ -1599,7 +1411,7 @@ export async function runShortfallHook(
     return {
       response: {
         hookSpecificOutput: {
-          hookEventName: event.eventName,
+          hookEventName: 'PostToolUse',
           additionalContext: noteLine(note.line, hostOf(deps)),
         },
       },
@@ -1608,32 +1420,7 @@ export async function runShortfallHook(
       noted: true,
     };
   }
-  if (event.savedPdf !== null) return await pointAtSavedPdf(event, event.savedPdf, deps);
   return offerOnShortfall(event, deps);
-}
-
-/**
- * A PDF WEBFETCH SAVED IS READ FOR FREE. Its summary was handed the compressed
- * bytes and says it cannot parse them, but the harness saved the file whole,
- * and `Read` returns every page. So the line says that, and the router is
- * never asked: a paid reader would only fetch the same file again. Silent when
- * `router.enabled` is off, like every other line this hook writes.
- */
-async function pointAtSavedPdf(
-  event: Extract<HookEvent, { kind: 'shortfall' }>,
-  path: string,
-  deps: HookDeps,
-): Promise<ShortfallHookOutcome> {
-  if ((await routerFor(event.cwd, deps)) === null) return { response: null };
-  return {
-    response: {
-      hookSpecificOutput: {
-        hookEventName: event.eventName,
-        additionalContext: savedPdfHint(path),
-      },
-    },
-    savedPdf: true,
-  };
 }
 
 /** The shortfall route itself: ask about a call that came back short, once. */
@@ -1641,7 +1428,7 @@ async function offerOnShortfall(
   event: Extract<HookEvent, { kind: 'shortfall' }>,
   deps: HookDeps,
 ): Promise<ShortfallHookOutcome> {
-  const { nativeOutcome, pending, eventName } = event;
+  const { nativeOutcome, pending } = event;
   if (nativeOutcome === null) return { response: null };
   if (pending === null) return { response: null };
   if (
@@ -1662,7 +1449,7 @@ async function offerOnShortfall(
   return {
     response: {
       hookSpecificOutput: {
-        hookEventName: eventName,
+        hookEventName: 'PostToolUse',
         // THE SERVER'S LINE, attributed and framed as the option it is. It
         // already carries the id and the exact search or URL that came back short.
         additionalContext: shortfallOffer(event.tool, routed.offer.hint, hostOf(deps)),

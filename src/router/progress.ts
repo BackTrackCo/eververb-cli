@@ -48,9 +48,6 @@ const NOTE_PREFIX = 'note-';
 /** One agent's search query that was noted, one file per window, so the same
  *  one is not noted twice. */
 const QUERY_PREFIX = 'query-';
-/** A native call's routing decision, kept for the pre-call hook when the swap
- *  hands it back (`decided.ts`). Its size is the router's, so it ages by mtime. */
-export const DECIDED_PREFIX = 'decided-';
 /** Call records are named by a 64-hex digest and nothing else is read as one. */
 const CALL_FILE_RE = /^[a-f0-9]{64}\.json$/;
 
@@ -644,10 +641,10 @@ export async function pruneProgress(directory: string, now = Date.now()): Promis
  * temp file between its write and its rename (every writer here names them
  * `.<name>.<suffix>`). Read as a record it is damaged, and the prune deleted
  * it out from under a parallel hook's rename. A docs body an older build left
- * (`augment-*.docs`) reads as damaged, and goes.
+ * (`augment-*.docs`, `decided-*`) reads as damaged, and goes.
  */
 function agesByMtime(name: string): boolean {
-  return name.startsWith('.') || name.startsWith(DECIDED_PREFIX);
+  return name.startsWith('.');
 }
 
 async function mtimeOf(path: string): Promise<Stamp | null> {

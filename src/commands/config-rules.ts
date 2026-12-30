@@ -1335,8 +1335,8 @@ export async function runConfigReplacement(
         ]
       : [
           `${SAVED_PREFIX} ${REPLACEMENT_NAME} is on${scope !== undefined ? `, only when EverVerb picks ${either.format(scope.map((target) => labelOf(target, identities)))}` : ' for any allowed provider'}.`,
-          'When EverVerb picks a service for a web search or page fetch your agent is about to make, it runs that pick in place of the search or fetch instead of offering it first, so each one is a charge you are not asked about separately. Each one names the service, its price and the search or fetch it answered.',
-          `Your limits still apply (${limits.perCall} a call, ${limits.daily === null ? 'no daily limit' : `${limits.daily} a day`}, EverVerb balance): a call over them is not run in place; it is offered as usual and asks first.`,
+          'When EverVerb picks a service for a web search or page fetch your agent is about to make, it runs that pick in place of the search or fetch, so each one is a charge you are not asked about separately. Each one names the service, its price and the search or fetch it answered.',
+          `Your limits still apply (${limits.perCall} a call, ${limits.daily === null ? 'no daily limit' : `${limits.daily} a day`}, EverVerb balance): a call over them is not run in place, and your agent's own search or fetch runs instead.`,
           'This picks no provider ahead of another and changes nothing about what is allowed: add a preference or a rule for that.',
           support.why,
         ];
@@ -1353,7 +1353,12 @@ export async function runConfigReplacement(
             'In Claude Code, EverVerb now runs its pick in place of a web search or page fetch, and says what it ran and what it cost. Your limits still apply.',
           ],
         }
-      : { done: 'Automatic picks off', said: ['EverVerb goes back to offering its picks first.'] };
+      : {
+          done: 'Automatic picks off',
+          said: [
+            'In Claude Code, your agent runs its own web searches and page fetches again, and EverVerb does not see them.',
+          ],
+        };
   return answer(
     {
       operation: 'replacement',

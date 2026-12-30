@@ -18,7 +18,7 @@ An operation resolves each name against a fresh identities read before anything 
 
 ## Automatic use
 
-With automatic use on, Claude Code's plugin asks the request tool's plugin-only `decide` form before a main-agent WebSearch or WebFetch. Only an answer carrying `bound` (the offer id and the complete input the router built from that search or URL) runs, unchanged, through the ordinary executor with the same settings check and limits. Anything else, a price over the limits included, hands the call back to the ordinary hooks, which offer from the same answer. A call run in place is reported and recorded with `via: "swap"`.
+With automatic use on, Claude Code's plugin asks the request tool's plugin-only `decide` form before a main-agent WebSearch or WebFetch. Only an answer carrying `bound` (the offer id and the complete input the router built from that search or URL) runs, unchanged, through the ordinary executor with the same settings check and limits. Anything else, a price over the limits included, hands the call back, and it runs natively. No hook watches Claude Code's own searches and fetches. A call run in place is reported and recorded with `via: "swap"`.
 
 ## Routing deposits
 

@@ -8,7 +8,6 @@ import { buildPaymentRequired, testAuthorizer, testWalletProvider } from '../lib
 import { testCtx } from '../context-test-utils';
 import { paidLedgerPath } from '../lib/paths';
 import { runSwap } from './swap';
-import { runNativeHook } from './hooks';
 import { hashNow } from './settings-test-utils';
 import { DEADLINE_AFTER_PAYMENT_SENT, ROUTER_PATH, RouteSkipped } from './decision';
 
@@ -175,20 +174,18 @@ describe('the swap', () => {
     expect(net.decisions).toEqual([]);
   });
 
-  it('hands back an answer without bound, and the pre-call hook offers from it without asking again', async () => {
+  it('hands back an answer without bound, and runs nothing', async () => {
     const plain: Record<string, unknown> = { ...ANSWER.decision };
     delete plain.bound;
     const net = network({ ...ANSWER, settingsHash: await hashNow(dir), decision: plain });
     const { hook, request } = depsFor(net.fetchImpl);
     const ran = await runSwap(event(), hook, request);
     expect(ran.envelope).toMatchObject({ swap: 'handback', reason: 'no input to run in place' });
-    const offered = await runNativeHook(event(), hook);
-    expect(offered).toMatchObject({ action: 'execute', id: ID });
     expect(net.decisions).toHaveLength(1);
     expect(net.provider).toEqual([]);
   });
 
-  it('hands back a price over the per-call limit, so its offer asks as usual', async () => {
+  it('hands back a price over the per-call limit', async () => {
     await save({ nativeReplacement: 'when-routed' }, '1000');
     const net = network(await answered());
     const { hook, request } = depsFor(net.fetchImpl);

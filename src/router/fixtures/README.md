@@ -58,7 +58,8 @@ window with the 402, wallet and paid request; a hook without that payer has
 An outcome's `status` is `ignored` for an offer the host was shown and never
 took, with `reason` `expired` (its 15 minutes ran out with no `request` call
 naming it) or `native_after_offer` (the same agent in the same session made a
-native WebSearch or WebFetch call while it was untaken). The client never
+native web search or URL open while it was untaken; from Codex only, since no
+hook sees Claude Code's own searches and fetches). The client never
 sends `result`; the server keeps reading it from custom setups.
 
 `packet.current.quoted` holds blocks the harness marked as pasted, moved out of
