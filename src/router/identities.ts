@@ -30,14 +30,14 @@ export interface Named {
   label: string;
 }
 
-/** What a person calls each kind. A source is one of "your accounts". */
+/** What a person calls each kind. The one source is EverVerb's own tools. */
 export const KIND_NOUN: Record<TargetKind, string> = {
   category: 'category',
   task: 'task',
   provider: 'provider',
   seller: 'seller',
   service: 'service',
-  source: 'account',
+  source: 'source',
 };
 
 /** EverVerb's own catalog, by the one name a person sees. */
@@ -78,9 +78,8 @@ export async function cachedIdentities(dataDir: string): Promise<Identities | un
 
 /** Every entry of one kind, labelled. */
 export function entriesOf(identities: Identities | undefined, kind: TargetKind): Named[] {
-  if (identities === undefined) {
-    return kind === 'source' ? [{ id: BUILT_IN_SOURCE, label: BUILT_IN_LABEL }] : [];
-  }
+  if (kind === 'source') return [{ id: BUILT_IN_SOURCE, label: BUILT_IN_LABEL }];
+  if (identities === undefined) return [];
   switch (kind) {
     case 'category':
       return identities.categories;
@@ -92,16 +91,11 @@ export function entriesOf(identities: Identities | undefined, kind: TargetKind):
       return identities.sellers;
     case 'service':
       return identities.services;
-    case 'source':
-      return identities.sources.some(({ id }) => id === BUILT_IN_SOURCE)
-        ? identities.sources
-        : [{ id: BUILT_IN_SOURCE, label: BUILT_IN_LABEL }, ...identities.sources];
   }
 }
 
 /** A target as a person reads it: its label, else its id. */
 export function labelOf(target: Target, identities: Identities | undefined): string {
-  if (target.kind === 'source' && target.id === BUILT_IN_SOURCE) return BUILT_IN_LABEL;
   return entriesOf(identities, target.kind).find(({ id }) => id === target.id)?.label ?? target.id;
 }
 
@@ -208,26 +202,4 @@ export function servicesNaming(target: Target, identities: Identities | undefine
 export function isListed(target: Target, identities: Identities | undefined): boolean | undefined {
   if (identities === undefined) return undefined;
   return entriesOf(identities, target.kind).some(({ id }) => id === target.id);
-}
-
-/** The services EverVerb maps on a connected account, in the identities read:
- *  `<account>.<key>`, sold by the account. */
-export function accountServices(
-  id: string,
-  identities: Identities | undefined,
-): Identities['services'] {
-  return (identities?.services ?? []).filter(
-    (service) => service.seller === id && service.id.startsWith(`${id}.`),
-  );
-}
-
-/** The jobs EverVerb maps on a connected account, by their task's label
- *  ({@link accountServices}). Display only: the server decides what runs
- *  where. */
-export function accountJobs(id: string, identities: Identities | undefined): string[] {
-  const tasks = new Map((identities?.tasks ?? []).map((task) => [task.id, task.label]));
-  const jobs = accountServices(id, identities).flatMap(({ task }) =>
-    task !== undefined ? [tasks.get(task) ?? task] : [],
-  );
-  return [...new Set(jobs)].map((job) => job.charAt(0).toLowerCase() + job.slice(1));
 }

@@ -51,7 +51,6 @@ export const SETTINGS_LIMITS = {
   only: 32,
   prefer: 64,
   targets: 16,
-  sources: 16,
 } as const;
 
 /** The hash the CLI computes and the server echoes, never recomputes. */
@@ -84,7 +83,16 @@ export const OnlyRuleSchema = z.strictObject({
 });
 export type OnlyRule = z.infer<typeof OnlyRuleSchema>;
 
-export const PreferRuleSchema = z.strictObject({ scope: ScopeSchema, targets: Targets });
+/** A preference is for one task or category, never every job. */
+const PreferScopeSchema = z.discriminatedUnion(
+  'kind',
+  [
+    z.strictObject({ kind: z.literal('task'), id: TargetIdSchema }),
+    z.strictObject({ kind: z.literal('category'), id: TargetIdSchema }),
+  ],
+  { error: 'a preference is for one task or category' },
+);
+export const PreferRuleSchema = z.strictObject({ scope: PreferScopeSchema, targets: Targets });
 export type PreferRule = z.infer<typeof PreferRuleSchema>;
 
 /** The rules alone, as a request carries them: every collection omitted when empty. */
@@ -133,9 +141,8 @@ const DIMENSION_KINDS: Record<OnlyDimension, readonly TargetKind[]> = {
   service: ['service'],
 };
 
-/** The kinds a preference may list. A global one lists sources alone, which
- *  {@link policyProblems} checks on its own. */
-const PREFER_KINDS: readonly TargetKind[] = ['provider', 'service', 'source'];
+/** The kinds a preference may list. */
+const PREFER_KINDS: readonly TargetKind[] = ['provider', 'service'];
 
 function duplicates<T>(values: readonly T[], key: (value: T) => string): number[] {
   const seen = new Set<string>();
@@ -154,9 +161,8 @@ function duplicates<T>(values: readonly T[], key: (value: T) => string): number[
  * for one scope and dimension, a duplicate `prefer` entry for one scope, and
  * a target named twice in one list. Each list is homogeneous: an `only` rule's
  * targets are its dimension's kind (categories and tasks for `capability`); a
- * preference's are all one kind of provider, service or source, and a global
- * preference holds sources only. There is no source `only`: "only use my
- * account for X" is a preference.
+ * preference's are all one kind of provider or service, for one task or
+ * category.
  */
 export function policyProblems(policy: Pick<SavedPolicy, 'block' | 'only' | 'prefer'>): Problem[] {
   const problems: Problem[] = [];
@@ -199,18 +205,13 @@ export function policyProblems(policy: Pick<SavedPolicy, 'block' | 'only' | 'pre
     if (kinds.size > 1)
       problems.push({
         path: ['prefer', index, 'targets'],
-        message: 'a preference lists one kind: providers, services or accounts',
+        message: 'a preference lists one kind: providers or services',
       });
     rule.targets.forEach((target, at) => {
       if (!PREFER_KINDS.includes(target.kind))
         problems.push({
           path: ['prefer', index, 'targets', at],
-          message: 'a preference names providers, services or accounts',
-        });
-      else if (rule.scope.kind === 'global' && target.kind !== 'source')
-        problems.push({
-          path: ['prefer', index, 'targets', at],
-          message: 'an every-task preference names accounts only',
+          message: 'a preference names providers or services',
         });
     });
     for (const at of duplicates(rule.targets, targetKey))
@@ -282,6 +283,7 @@ export const SavedPolicySchema = SavedPolicyShapeSchema.superRefine((policy, ctx
   for (const { message, path } of policyProblems(policy))
     ctx.addIssue({ code: 'custom', message, path });
 });
+
 /** The saved rules, as `router.policy` holds them. */
 export type SavedPolicy = z.infer<typeof SavedPolicyShapeSchema>;
 
@@ -309,14 +311,12 @@ export function hasRules(policy: WirePolicy): boolean {
 
 /**
  * THE `settings` FIELD every routing call sends, also when the user has no
- * rules: the normalized policy, automatic use when it is on, the sources
- * usable on this machine (exactly EverVerb's own until accounts land), and
- * their hash.
+ * rules: the normalized policy, automatic use when it is on, the one
+ * source there is, EverVerb's own tools, and their hash.
  */
 export function wireSettings(
   saved: SavedPolicy | undefined,
   replacement: SavedReplacement,
-  sources: readonly string[] = [BUILT_IN_SOURCE],
 ): WireSettings {
   const fields: Omit<WireSettings, 'hash'> = {
     version: SETTINGS_VERSION,
@@ -329,7 +329,7 @@ export function wireSettings(
           },
         }
       : {}),
-    sources: [...sources],
+    sources: [BUILT_IN_SOURCE],
   };
   return { ...fields, hash: settingsHash(fields) };
 }

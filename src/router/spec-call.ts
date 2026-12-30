@@ -1,7 +1,7 @@
 import { requestHeaderProblem } from '../lib/http';
 import { toMoney } from '../lib/money';
 import { inputProblems } from '../lib/request-schema';
-import { isAccountSpec, type AccountSpec, type ToolSpec } from './decision';
+import type { ToolSpec } from './decision';
 
 /**
  * A REQUEST SPEC, READ AND RUN. `request({id})` shows the agent a spec as text:
@@ -124,21 +124,8 @@ function priceLine(spec: ToolSpec): string {
     : `${price} per call`;
 }
 
-/**
- * Who pays for a call on the user's own account, and where it runs: their
- * plan, never the EverVerb balance, and no address is shown, since the call
- * goes to the server they connected. `account` is the account's name.
- */
-function accountLines(account: string): string[] {
-  return [
-    `Price: billed to your ${account} account's own plan, not the EverVerb balance, and not counted in its limits.`,
-    `Runs on: your ${account} account.`,
-  ];
-}
-
-/** The spec as the agent reads it, ending with the call that runs it. An
- *  account service's says the account pays, named by `account`. */
-export function specText(id: string, spec: ToolSpec | AccountSpec, account?: string): string {
+/** The spec as the agent reads it, ending with the call that runs it. */
+export function specText(id: string, spec: ToolSpec): string {
   const properties = record(spec.input.properties);
   const required = new Set(Array.isArray(spec.input.required) ? spec.input.required : []);
   const open = Object.keys(properties).filter((name) => !(name in spec.pinned));
@@ -149,12 +136,8 @@ export function specText(id: string, spec: ToolSpec | AccountSpec, account?: str
   const budget = { left: NESTED_LINES };
   const lines = [
     `${spec.provider}: ${spec.description}`,
-    ...(isAccountSpec(spec)
-      ? accountLines(account ?? spec.provider)
-      : [
-          `Price: ${priceLine(spec)}, paid by this machine's wallet straight to the provider.`,
-          `Request: ${spec.request.method} ${spec.request.url}`,
-        ]),
+    `Price: ${priceLine(spec)}, paid by this machine's wallet straight to the provider.`,
+    `Request: ${spec.request.method} ${spec.request.url}`,
     ordered.length
       ? `Inputs:\n${ordered.flatMap((name) => fieldLines(name, record(properties[name]), required.has(name), budget)).join('\n')}`
       : 'Inputs: none.',
@@ -170,7 +153,7 @@ export function specText(id: string, spec: ToolSpec | AccountSpec, account?: str
   if (spec.returnsExample !== undefined)
     lines.push(`Example of what comes back (shortened): ${JSON.stringify(spec.returnsExample)}`);
   lines.push(
-    `To run it, call request({id: ${JSON.stringify(id)}, input: {...}}) with the inputs above. ${isAccountSpec(spec) ? 'Nothing has run yet.' : 'Nothing has been paid.'}`,
+    `To run it, call request({id: ${JSON.stringify(id)}, input: {...}}) with the inputs above. Nothing has been paid.`,
   );
   return lines.join('\n');
 }

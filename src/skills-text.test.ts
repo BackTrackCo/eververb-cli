@@ -32,10 +32,9 @@ describe('the permissions doc matches the product this release ships', () => {
     // `speed on` and `replacement` can widen what EverVerb may use, spend or
     // run, so they stay behind the host's own prompt, and so does the blanket
     // rule covering them.
-    // Then the reads of balance, spend and accounts: `eververb status` and
+    // Then the reads of balance and spend: `eververb status` and
     // `eververb usage` only read this machine's files and the balance on the
-    // chain. `connect`, `disconnect` and `config fallback` stay behind the
-    // prompt, since each changes what can be called and who pays.
+    // chain.
     expect(fencedRules(PERMISSIONS_DOC)).toEqual([
       'Bash(eververb config)',
       'Bash(eververb config --json)',
@@ -50,8 +49,6 @@ describe('the permissions doc matches the product this release ships', () => {
       'Bash(eververb pay:*)',
     ]);
     expect(fencedRules(PERMISSIONS_DOC)).not.toContain('Bash(eververb config:*)');
-    // Connecting or disconnecting an account is never pre-allowed.
-    expect(fencedRules(PERMISSIONS_DOC).join('\n')).not.toMatch(/connect/);
     expect(PERMISSIONS_DOC).toContain(`${REQUEST_TOOL}   allow`);
     expect(PERMISSIONS_DOC).toContain(`${PLUGIN_HOOK_TOOL}      deny`);
     expect(PERMISSIONS_DOC).toContain(`claude plugin install ${PLUGIN_ID}`);

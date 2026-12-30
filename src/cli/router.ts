@@ -132,9 +132,9 @@ Examples:
       await runStatusLine(io, { dataDir: ctx.dataDir });
     });
 
-  leaf(SETUP, 'status', 'whether EverVerb is on, your balance, limits, accounts and settings')
+  leaf(SETUP, 'status', 'whether EverVerb is on, your balance, limits and settings')
     .description(
-      "Whether EverVerb is on or paused here; your EverVerb balance, read as `eververb balance` reads it; today's spending against your daily limit, and your per-call limit, both on the EverVerb balance only; your connected accounts, which their own plans pay for, outside those limits; and your settings in plain words. --json adds the detail: what lookups cost, the prepaid routing credit, and requests still in flight.",
+      "Whether EverVerb is on or paused here; your EverVerb balance, read as `eververb balance` reads it; today's spending against your daily limit, and your per-call limit; and your settings in plain words. --json adds the detail: what lookups cost, the prepaid routing credit, and requests still in flight.",
     )
     .action(async function (this: Command) {
       await runCommand('status', this, async (ctx) => {
@@ -143,9 +143,9 @@ Examples:
       });
     });
 
-  leaf(SETUP, 'usage', 'what lookups cost, by day and by who ran them')
+  leaf(SETUP, 'usage', 'what lookups cost, by day')
     .description(
-      "Totals from this machine's own record, by day: EverVerb's tools, paid from your EverVerb balance, and each of your connected accounts, billed to that account's own plan. A call on an account that was still running, failed after the account's job started, or got the account's own error may have charged it: it shows as may have charged and isn't counted as billed. --since takes 24h, 7d (the default), 30d or a date. Amounts are rounded to the cent; --json has them exact. Routing fees aren't in it: `eververb status` shows today's.",
+      "Totals from this machine's own record, by day, of what your EverVerb balance paid. --since takes 24h, 7d (the default), 30d or a date. Amounts are rounded to the cent; --json has them exact. Routing fees aren't in it: `eververb status` shows today's.",
     )
     .option('--since <window>', 'how far back: 24h, 7d, 30d or a date such as 2026-10-01')
     .action(async function (this: Command) {
@@ -156,45 +156,8 @@ Examples:
       });
     });
 
-  leaf(SETUP, 'connect <name>', 'connect your own account at a provider, such as Apify or fal')
-    .description(
-      "Connect your own account so EverVerb can run the jobs it knows for it on that account, which your own plan pays for (not your EverVerb balance, and not counted in its limits). <name> is an account EverVerb knows, such as Apify, fal, Firecrawl or Exa, or an MCP server's https address. You approve the sign-in in your browser; where that can't work, --paste reads a key at a hidden prompt in your own terminal, or --from-env reads one from an environment variable once. EverVerb checks the account's tools for free, keeps the sign-in encrypted on this machine with its key in your OS keychain, and puts the account first for its jobs unless you say --no-prefer. `eververb config reset --source <name> --preference` stops putting it first. The sign-in lets EverVerb act on your account (Apify's, on the whole account), and EverVerb runs only the jobs it knows for it and the services you ask for by name. Never paste a key into a chat.",
-    )
-    .addHelpText(
-      'after',
-      `
-Examples:
-  $ eververb connect apify
-  $ eververb connect fal --paste
-  $ eververb connect firecrawl --from-env FIRECRAWL_API_KEY
-  $ eververb connect apify --no-prefer
-  $ eververb connect https://mcp.example.com/mcp
-`,
-    )
-    .option('--paste', 'type or paste a key at a hidden prompt (needs your own terminal)')
-    .option('--from-env <var>', 'read the key from this environment variable, once')
-    .option('--no-prefer', 'connect without putting this account first for its jobs')
-    .action(async function (this: Command, name: string) {
-      await runCommand('connect', this, async (ctx) => {
-        const opts = this.opts() as { paste?: boolean; fromEnv?: string; prefer?: boolean };
-        const { runConnect } = await import('../commands/connect');
-        return runConnect(name, opts, ctx);
-      });
-    });
-
-  leaf(SETUP, 'disconnect <name>', 'sign out of a connected account and forget it here')
-    .description(
-      'Sign out of a connected account where it allows that, delete its sign-in from this machine, and take it out of your preferences. Your other settings and accounts stay as they are; `eververb connect <name>` connects it again.',
-    )
-    .action(async function (this: Command, name: string) {
-      await runCommand('disconnect', this, async (ctx) => {
-        const { runDisconnect } = await import('../commands/connect');
-        return runDisconnect(name, ctx);
-      });
-    });
-
   const payments = leaf(SETUP, 'payments', 'the paid lookups this machine made').description(
-    "The local record of paid router lookups and direct `eververb pay` calls, in `~/.tenjin/paid/ledger.jsonl`. A bare `eververb payments` lists the newest: when, who was paid, how much, whether it settled, and the transaction. A call on your own account reads `your account`, or `your account · may have charged` when it was still running, failed after the account's job started, or got the account's own error.",
+    'The local record of paid router lookups and direct `eververb pay` calls, in `~/.tenjin/paid/ledger.jsonl`. A bare `eververb payments` lists the newest: when, who was paid, how much, whether it settled, and the transaction.',
   );
   payments.action(async function (this: Command) {
     await runCommand('payments', this, async (ctx) => {

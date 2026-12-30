@@ -13,7 +13,7 @@ export type { DurableStore } from './wallet-unlock';
  * backend keeps one secret per ACCOUNT under the service `tenjin-cli`, and where
  * an account's secret lives on disk (the DPAPI blob, the plain file) and what
  * account names its writer accepts are the caller's {@link SecretSlot}: the
- * wallet passphrase is one slot, a connected account's vault key another.
+ * wallet passphrase is the one slot.
  *
  * A secret never appears in any argv (which the OS process table can show):
  * reads come back on stdout, and writes pipe the secret over the child's stdin.

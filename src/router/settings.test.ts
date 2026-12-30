@@ -59,7 +59,6 @@ describe('routerSettings', () => {
           hash: DEFAULT_HASH,
         },
       },
-      accounts: { saved: [], connected: [] },
     });
   });
 
@@ -371,6 +370,24 @@ describe('the personal settings', () => {
       status: 'ok',
       hasRules: false,
       settings: { version: 1, policy: {}, sources: ['tenjin'], hash: DEFAULT_HASH },
+    });
+  });
+
+  it('ignores the accounts an older version saved in `router.sources`, and refuses a preference for one', () => {
+    const sources = [{ id: 'apify', label: 'Apify', mcpUrl: 'https://mcp.apify.com' }];
+    const account = { kind: 'source', id: 'apify' };
+    const block = [{ kind: 'source', id: 'tenjin' }];
+    const clean = personalSettings({ sources, policy: { version: 1, block, prefer: [rule] } });
+    expect(clean.wire).toMatchObject({ status: 'ok', settings: { sources: ['tenjin'] } });
+    const task = { version: 1, prefer: [{ scope: rule.scope, targets: [account] }] };
+    expect(personalSettings({ sources, policy: task }).wire).toEqual({
+      status: 'invalid',
+      problem: 'router.policy.prefer.0.targets.0: a preference names providers or services',
+    });
+    const every = { version: 1, prefer: [{ scope: { kind: 'global' }, targets: [account] }] };
+    expect(personalSettings({ sources, policy: every }).wire).toEqual({
+      status: 'invalid',
+      problem: 'router.policy.prefer.0.scope.kind: a preference is for one task or category',
     });
   });
 

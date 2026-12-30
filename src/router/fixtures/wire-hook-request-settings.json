@@ -10,8 +10,7 @@
     "headers",
     "note",
     "tolerant",
-    "settings",
-    "mcp"
+    "settings"
   ],
   "harness": "claude",
   "budgetMs": 3500,

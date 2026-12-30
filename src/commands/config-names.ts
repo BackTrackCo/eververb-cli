@@ -9,7 +9,6 @@ import {
   KIND_NOUN,
   type Identities,
 } from '../router/identities';
-import { personalSettingsAt } from '../router/settings';
 import type { TargetKind } from '../router/settings-wire';
 import { resolveFromContext } from './config';
 import { either, KIND_FLAG } from './config-readback';
@@ -36,10 +35,10 @@ const GROUPS: readonly { kind: TargetKind; heading: string }[] = [
   { kind: 'provider', heading: 'Providers' },
   { kind: 'seller', heading: 'Sellers' },
   { kind: 'service', heading: 'Services' },
-  { kind: 'source', heading: 'Accounts' },
+  { kind: 'source', heading: 'Sources' },
 ];
 
-/** What `--kind` takes, plurals too; an account is the `--source` kind. */
+/** What `--kind` takes, plurals too. */
 const KIND_WORDS: Readonly<Record<string, TargetKind>> = {
   task: 'task',
   tasks: 'task',
@@ -51,8 +50,6 @@ const KIND_WORDS: Readonly<Record<string, TargetKind>> = {
   sellers: 'seller',
   service: 'service',
   services: 'service',
-  account: 'source',
-  accounts: 'source',
   source: 'source',
   sources: 'source',
 };
@@ -63,8 +60,6 @@ export interface NameRow {
   label: string;
   /** A task's category id. */
   category?: string;
-  /** An account connected on this machine. */
-  connected?: true;
 }
 
 export interface NameGroup {
@@ -87,12 +82,11 @@ export async function runConfigNames(
   const kind = args.kind === undefined ? undefined : kindOf(args.kind);
   const search = args.search?.trim() ?? '';
   const read = await readNames(ctx, deps);
-  const { connected } = (await personalSettingsAt(ctx.dataDir)).accounts;
   const groups = GROUPS.filter((group) => kind === undefined || group.kind === kind).flatMap(
     ({ kind: groupKind }): NameGroup[] => {
       const names = entriesOf(read.identities, groupKind)
         .filter((entry) => search.length === 0 || closenessTo(search, entry) >= SEARCH_CLOSENESS)
-        .map((entry) => rowOf(groupKind, entry, read.identities, connected));
+        .map((entry) => rowOf(groupKind, entry, read.identities));
       return names.length > 0 ? [{ kind: groupKind, flag: KIND_FLAG[groupKind], names }] : [];
     },
   );
@@ -111,7 +105,7 @@ export async function runConfigNames(
 }
 
 /** The kinds `--kind` names, as a person types them. */
-const KIND_CHOICES = ['task', 'category', 'provider', 'seller', 'service', 'account'];
+const KIND_CHOICES = ['task', 'category', 'provider', 'seller', 'service', 'source'];
 
 function kindOf(word: string): TargetKind {
   const kind = KIND_WORDS[word.trim().toLowerCase()];
@@ -157,18 +151,12 @@ function categoryOf(task: string, identities: Identities): string | undefined {
   );
 }
 
-function rowOf(
-  kind: TargetKind,
-  { id, label }: Named,
-  identities: Identities,
-  connected: readonly string[],
-): NameRow {
+function rowOf(kind: TargetKind, { id, label }: Named, identities: Identities): NameRow {
   const category = kind === 'task' ? categoryOf(id, identities) : undefined;
   return {
     id,
     label,
     ...(category !== undefined ? { category } : {}),
-    ...(kind === 'source' && connected.includes(id) ? { connected: true as const } : {}),
   };
 }
 
@@ -177,18 +165,12 @@ interface Line {
   indent: number;
   label: string;
   id?: string;
-  note?: string;
 }
 
 /** A group's lines; tasks sit under their categories. */
 function groupLines(group: NameGroup, identities: Identities): Line[] {
   if (group.kind !== 'task') {
-    return group.names.map(({ id, label, connected }) => ({
-      indent: 2,
-      label,
-      id,
-      ...(connected === true ? { note: 'connected' } : {}),
-    }));
+    return group.names.map(({ id, label }) => ({ indent: 2, label, id }));
   }
   const known = new Set(identities.categories.map(({ id }) => id));
   const under = (category: string | undefined) =>
@@ -261,7 +243,6 @@ function humanLines(
   sections.forEach(({ group, lines }, index) => {
     if (index > 0) out.push('');
     out.push(`${headings[index]!.padEnd(width)}${dim(`(use with ${group.flag})`)}`);
-    const idWidth = Math.max(...lines.map((line) => line.id?.length ?? 0));
     for (const line of lines) {
       const left = `${' '.repeat(line.indent)}${line.label}`;
       if (line.id === undefined) {
@@ -269,11 +250,7 @@ function humanLines(
         continue;
       }
       const pad = left.length < width ? left.padEnd(width) : `${left}  `;
-      out.push(
-        line.note === undefined
-          ? `${pad}${line.id}`
-          : `${pad}${line.id.padEnd(idWidth)}   ${paint(ctx.io, 'green', line.note)}`,
-      );
+      out.push(`${pad}${line.id}`);
     }
   });
   return [...out, ...stale];
