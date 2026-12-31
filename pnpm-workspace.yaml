@@ -54,7 +54,6 @@
 # the SDK's ^1 range; the suite passes with it. Drop once the SDK depends
 # on >=2.0.10 itself.
 overrides:
-  'ws@>=8.0.0 <8.23.0': '^8.23.0'
   'fast-uri@>=3.0.0 <3.1.8': '^3.1.8'
   'esbuild@>=0.27.3 <0.28.1': '^0.28.1'
   'brace-expansion@>=4.0.0 <5.0.11': '^5.0.11'
