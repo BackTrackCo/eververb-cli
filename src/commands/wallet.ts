@@ -21,12 +21,15 @@ import {
   repairLocalWalletPassphrase,
   resolveWalletProvider,
   restoreParkedWallet,
+  SIGNED_IN_PROVIDER,
   verifyAndPreserveOutgoingWallet,
   type ArchivedWalletInfo,
   type ResolveWalletProviderOptions,
 } from '../lib/wallet';
 import {
   readWalletRecord,
+  recordNamesSignedIn,
+  signedInRefusal,
   walletExistsError,
   walletFileExists,
   type WalletRecord,
@@ -228,6 +231,9 @@ async function createWalletLocked(
       return result(await createLocalWallet(dir, passphraseFor));
     }
 
+    // A signed-in computer says so at once: the "already exists" fix would
+    // send the person to `--replace`, which refuses it anyway.
+    if (await recordNamesSignedIn(dir)) throw signedInRefusal();
     if (opts.replace !== true) throw walletExistsError(dir);
     const preserved = await verifyAndPreserveOutgoingWallet({
       dir,
@@ -588,7 +594,11 @@ export async function runWalletShow(
     ...(opts.qr !== false && ctx.io.isTTY && !ctx.flags.json
       ? addressQrLines(desc.address, ctx.io.stdout)
       : []),
-    `Key source: ${desc.credentialSource}`,
+    // How a signed-in computer signs is not the person's to manage, so it
+    // gets one line that says what it is, and none about a key or a passphrase.
+    desc.provider === SIGNED_IN_PROVIDER
+      ? 'Signed in: this computer pays from this balance'
+      : `Key source: ${desc.credentialSource}`,
   ];
   if (keyStorage !== undefined) humanLines.push(`Key storage: ${keyStorage}`);
   if (passphraseSource !== undefined) humanLines.push(`Passphrase: ${passphraseSource}`);

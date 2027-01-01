@@ -54,6 +54,24 @@ describe('status, the balance line', () => {
     expect(result.data).toMatchObject({ enabled: true, wallet: { address: ADDRESS } });
   });
 
+  // A signed-in person must see that this balance is not this computer's
+  // alone; a wallet saved here keeps the rows above, with no such line.
+  it('adds one line, and one JSON field, for a signed-in balance', async () => {
+    const result = await runRouterStatus(ctx(), {
+      cwd: dir,
+      routingCredit: async () => 0n,
+      wallet: async () => ({ address: ADDRESS, atomic: 5_000_000n, signedIn: true }),
+    });
+    expect(lines(result).slice(2, 5)).toEqual([
+      'Balance $5.00',
+      'Signed in on this computer',
+      'Today $0.00 of $5.00 · up to $1.00 a call',
+    ]);
+    expect(result.data).toMatchObject({ wallet: { address: ADDRESS, signedIn: true } });
+    const local = await status(5_000_000n);
+    expect((local.data as { wallet: object }).wallet).not.toHaveProperty('signedIn');
+  });
+
   it('keeps the routing credit in --json only', async () => {
     const result = await runRouterStatus(ctx(), {
       cwd: dir,

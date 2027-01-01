@@ -1,7 +1,7 @@
 import { evaluateSpendPolicy, type SpendPolicy } from '../lib/policy';
 import { readSpendSummary, spentOf } from '../lib/spend-ledger';
 import { readUsdcBalance } from '../lib/usdc-balance';
-import { describeWallet } from '../lib/wallet';
+import { describeWallet, SIGNED_IN_PROVIDER } from '../lib/wallet';
 import type { WalletProvider, WalletVerification } from '../lib/wallet/provider';
 import { readWalletFacts, type WalletFacts } from '../lib/wallet-facts';
 import type { SigningSource } from '../lib/wallet-unlock';
@@ -65,6 +65,8 @@ export interface Eligibility {
   savedSign: SignVerdict | null;
   balanceAtomic: bigint | null;
   creditAtomic: bigint | null;
+  /** True when the wallet is a signed-in balance, which doctor words in its own way. Absent otherwise. */
+  signedIn?: true;
   /** What describeWallet(provider) rejected with (a corrupt wallet.json, an invalid key), which doctor fails as
    *  required. null when describe succeeded or there is no provider. */
   describeError: unknown | null;
@@ -112,9 +114,12 @@ async function check(input: EligibilityInput, facts: WalletFacts): Promise<Eligi
   const { provider } = input;
   let address = facts.address;
   let describeError: unknown | null = null;
+  let signedIn = false;
   if (provider !== null) {
     try {
-      address = (await describeWallet(provider)).address;
+      const described = await describeWallet(provider);
+      address = described.address;
+      signedIn = described.provider === SIGNED_IN_PROVIDER;
     } catch (err) {
       // Kept for doctor, which fails it as required.
       describeError = err;
@@ -172,6 +177,7 @@ async function check(input: EligibilityInput, facts: WalletFacts): Promise<Eligi
     balanceAtomic,
     creditAtomic,
     describeError,
+    ...(signedIn ? { signedIn: true as const } : {}),
   };
 }
 

@@ -2,6 +2,8 @@ import {
   KEYCHAIN_LOCKED_FIX,
   REPAIR_CLAUSE,
   REPAIR_IN_TERMINAL,
+  SIGN_IN_UNFINISHED,
+  SIGNED_OUT,
   unlockReasonOf,
   type UnlockReason,
 } from '../lib/wallet-unlock';
@@ -79,6 +81,17 @@ export const WALLET_REASONS: Record<
     agentFix:
       'Ask the person to run `eververb wallet repair` in their own terminal, then to remove TENJIN_WALLET_PASSPHRASE from the environment Claude Code starts from, then quit Claude Code fully and start a new session. Never ask for the passphrase.',
   },
+  signed_out: {
+    reason: 'this computer can no longer use your balance',
+    fix: SIGNED_OUT.fix,
+    agentFix: 'Ask the person to sign in again with `eververb login` in their own terminal.',
+  },
+  sign_in_unfinished: {
+    reason: 'sign-in is not finished, so your balance cannot pay yet',
+    fix: SIGN_IN_UNFINISHED.fix,
+    agentFix:
+      'Ask the person to finish signing in by running `eververb login` again in their own terminal.',
+  },
   keychain_locked: {
     reason: 'the keychain holding the wallet passphrase is locked or did not answer',
     fix: KEYCHAIN_LOCKED_FIX,
@@ -115,6 +128,8 @@ export const WALLET_CLASS: ReadonlySet<string> = new Set<string>([
   'passphrase_missing',
   'passphrase_wrong',
   'env_passphrase_wrong',
+  'signed_out',
+  'sign_in_unfinished',
   'keychain_locked',
   'unlock_timeout',
   'wallet_locked',

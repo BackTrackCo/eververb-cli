@@ -11,10 +11,17 @@ import { CliError } from './errors';
  * (`src/router/dist-chunks.test.ts`). That is why the reasons live here and not
  * beside the wallet code that produces them.
  *
- * Six reasons are DEFINITE (this wallet cannot sign until a person fixes
+ * Eight reasons are DEFINITE (this wallet cannot sign until a person fixes
  * something) and two are not (`keychain_locked`, `unlock_timeout`: the store or
  * the clock did not answer, which says nothing about the wallet). Only a
  * definite reason may withhold an offer or skip a routing attempt.
+ *
+ * `signed_out` and `sign_in_unfinished` belong to a signed-in computer only
+ * (`src/lib/wallet/crossmint.ts`). `signed_out`: this computer's saved sign-in
+ * cannot be opened, or the balance no longer accepts it (the owner removed this
+ * computer). `sign_in_unfinished`: the balance has not been set up on chain
+ * yet, so nothing can pay from it. Both are definite only when the chain or the
+ * files said so; a chain that did not answer blocks nothing.
  */
 export type UnlockReason =
   | 'no_wallet'
@@ -23,6 +30,8 @@ export type UnlockReason =
   | 'passphrase_missing'
   | 'passphrase_wrong'
   | 'env_passphrase_wrong'
+  | 'signed_out'
+  | 'sign_in_unfinished'
   | 'keychain_locked'
   | 'unlock_timeout';
 
@@ -33,6 +42,8 @@ const UNLOCK_REASONS: ReadonlySet<string> = new Set<UnlockReason>([
   'passphrase_missing',
   'passphrase_wrong',
   'env_passphrase_wrong',
+  'signed_out',
+  'sign_in_unfinished',
   'keychain_locked',
   'unlock_timeout',
 ]);
@@ -76,6 +87,8 @@ export const DEFINITE_UNLOCK: ReadonlySet<UnlockReason> = new Set<UnlockReason>(
   'passphrase_missing',
   'passphrase_wrong',
   'env_passphrase_wrong',
+  'signed_out',
+  'sign_in_unfinished',
 ]);
 
 /** Said once when TENJIN_WALLET_PASSPHRASE did not open the wallet and a saved
@@ -94,6 +107,23 @@ export const REPAIR_CLAUSE =
 /** The person's fix for a wallet whose saved passphrase is gone or wrong. */
 export const REPAIR_IN_TERMINAL =
   `Run \`eververb wallet repair\` yourself ${REPAIR_CLAUSE}.` as const;
+
+/**
+ * What a signed-in computer that cannot pay is told, as a sentence and its fix.
+ * Kept here, beside the reasons, so the wallet layer's errors and the router's
+ * `WALLET_REASONS` say it in the same words. No line names the wallet's maker,
+ * its contract or a key: a person knows a balance and a sign-in.
+ */
+export const SIGNED_OUT = {
+  message: 'This computer can no longer use your balance.',
+  fix: 'Sign in again with `eververb login`.',
+} as const;
+
+/** The same, for a balance that sign-in has not finished setting up. */
+export const SIGN_IN_UNFINISHED = {
+  message: 'Sign-in is not finished, so your balance cannot pay yet.',
+  fix: 'Finish signing in: run `eververb login` again.',
+} as const;
 
 /**
  * The only fix for a keychain that exists but did not answer. It never

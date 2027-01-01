@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { createPublicClient, http, type TypedDataDefinition } from 'viem';
+import { createPublicClient, http } from 'viem';
 import { x402Client, x402HTTPClient, type PaymentPolicy } from '@x402/core/client';
 import { decodePaymentRequiredHeader } from '@x402/core/http';
 import type { PaymentRequirements } from '@x402/core/types';
-import { toClientEvmSigner, type ClientEvmSigner } from '@x402/evm';
+import type { ClientEvmSigner } from '@x402/evm';
 import {
   BatchSettlementEvmScheme,
   type BatchSettlementDepositStrategyContext,
@@ -17,6 +17,7 @@ import { releaseUnchargedExposure, type SpendAuthorizer } from '../lib/wallet/sp
 import type { EverVerbSigner } from '../lib/wallet/provider';
 import { classifyUnlockError, DEFINITE_UNLOCK, type UnlockReason } from '../lib/wallet-unlock';
 import { channelCredit } from './channel-credit';
+import { channelSigners } from './channel-signers';
 import {
   modelChannelDir,
   modelChannelLane,
@@ -367,8 +368,12 @@ const NO_BACKOFF: ReadonlySet<string> = new Set([
 
 interface Channel {
   payer: `0x${string}`;
+  /** Who signs the channel's vouchers, in lower case: the payer, or this computer's key for a signed-in balance. */
+  authorizer: string;
   http: x402HTTPClient;
 }
+
+type ChannelSigners = ReturnType<typeof channelSigners>;
 
 /** A deposit the strategy reserved, and how far its paid request got. */
 interface Deposit {
@@ -1427,7 +1432,7 @@ export class RoutingPayer {
    * The warned line is the classified error's message, which never carries a
    * store's output (S2).
    */
-  private async signer(call: Call): Promise<ClientEvmSigner> {
+  private async signer(call: Call): Promise<ChannelSigners> {
     const blocked = await this.freshBlock();
     if (blocked !== null) throw new RouteSkipped(blocked.reason);
     let signer: EverVerbSigner;
@@ -1446,15 +1451,12 @@ export class RoutingPayer {
         this.waiters -= 1;
       }
     }
-    return toClientEvmSigner(
-      {
-        address: signer.address,
-        // Nothing is signed outside a call: a detached request finishes and
-        // starts no retry, whose answer nobody would read.
-        signTypedData: (message) =>
-          this.call === null
-            ? Promise.reject(new RouteSkipped('busy'))
-            : signer.signTypedData(message as unknown as TypedDataDefinition),
+    return channelSigners(
+      signer,
+      // Nothing is signed outside a call: a detached request finishes and
+      // starts no retry, whose answer nobody would read.
+      () => {
+        if (this.call === null) throw new RouteSkipped('busy');
       },
       this.deps.readContract !== undefined
         ? { readContract: (args) => this.chainRead(this.deps.readContract!, args) }
@@ -1605,9 +1607,18 @@ export class RoutingPayer {
    * own inference channel. A replaced wallet gets its own folder, and the old
    * channel stays in the old one.
    */
-  private channelFor(signer: ClientEvmSigner): Channel {
+  private channelFor(signers: ChannelSigners): Channel {
+    const signer = signers.payer;
     const payer = signer.address.toLowerCase() as `0x${string}`;
-    if (this.channel !== null && this.channel.payer === payer) return this.channel;
+    // A signed-in balance signs vouchers with this computer's key. After a new
+    // sign-in that key differs, and the channel it names is another one.
+    const authorizer = (signers.scheme.voucherSigner?.address ?? signer.address).toLowerCase();
+    if (
+      this.channel !== null &&
+      this.channel.payer === payer &&
+      this.channel.authorizer === authorizer
+    )
+      return this.channel;
     const lane = this.deps.modelLane;
     const modelLane = lane ? modelChannelLane(lane.path) : undefined;
     const runId = modelLane === 'model-inference' ? lane?.inferenceRun : undefined;
@@ -1627,6 +1638,7 @@ export class RoutingPayer {
           : modelChannelDir(this.deps.dataDir, payer, modelLane, lane.origin)
         : payerDir(this.deps.dataDir, payer);
     const scheme = new BatchSettlementEvmScheme(signer, {
+      ...signers.scheme,
       storage: new FileClientChannelStorage({ directory: dir }),
       ...(salt ? { salt } : {}),
       depositPolicy: { depositMultiplier: DEPOSIT_MULTIPLIER },
@@ -1651,7 +1663,7 @@ export class RoutingPayer {
         maxAmountPerPayment:
           lane && modelChannelLane(lane.path) === 'model-inference' ? '$1' : ROUTING_SPEND_CAP,
       });
-    this.channel = { payer, http: new x402HTTPClient(client) };
+    this.channel = { payer, authorizer, http: new x402HTTPClient(client) };
     return this.channel;
   }
 }

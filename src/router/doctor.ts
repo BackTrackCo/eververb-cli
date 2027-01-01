@@ -12,7 +12,8 @@ import { readRuntimeState, runtimeBuild, type RuntimeState } from '../lib/runtim
 import { resolveContextSettings } from '../lib/settings';
 import { isNewer } from '../lib/update-check';
 import type { WalletProvider } from '../lib/wallet';
-import { createLocalProvider, type PassphraseOverrides } from '../lib/wallet/local';
+import { createWalletProvider, rpcWalletChain } from '../lib/wallet';
+import type { PassphraseOverrides } from '../lib/wallet/local';
 import { describeStoreLocation } from '../lib/wallet/passphrase';
 import { walletFileExists } from '../lib/wallet/store';
 import type { SigningSource, UnlockReason } from '../lib/wallet-unlock';
@@ -368,11 +369,14 @@ function walletProviderFor(
   ctx: CommandContext,
   env: NodeJS.ProcessEnv,
   overrides: PassphraseOverrides | undefined,
+  chain: { rpcUrl: string; fetchImpl?: typeof fetch },
 ): WalletProvider {
-  return createLocalProvider({
+  return createWalletProvider({
     dir: ctx.dataDir,
     env,
     passphrase: { ...overrides, isTTY: ctx.io.isTTY ? undefined : false },
+    // Asked only for a signed-in balance: does it still accept this computer?
+    chain: rpcWalletChain(() => chain.rpcUrl, chain.fetchImpl),
   });
 }
 
@@ -395,9 +399,13 @@ async function shellEligibility(
 ): Promise<Eligibility> {
   try {
     const keySet = (env.TENJIN_WALLET_KEY ?? '').trim().length > 0;
+    const chain = {
+      rpcUrl: s.rpcUrl,
+      ...(deps.fetchImpl !== undefined ? { fetchImpl: deps.fetchImpl } : {}),
+    };
     const provider =
       keySet || (await walletFileExists(ctx.dataDir))
-        ? walletProviderFor(ctx, env, deps.walletPassphrase)
+        ? walletProviderFor(ctx, env, deps.walletPassphrase, chain)
         : null;
     const passphraseSet = (env.TENJIN_WALLET_PASSPHRASE ?? '').length > 0;
     return await (deps.eligibility ?? checkEligibility)({
@@ -411,8 +419,12 @@ async function shellEligibility(
       ...(provider !== null && passphraseSet
         ? {
             verifySaved: () =>
-              walletProviderFor(ctx, withoutEnvPassphrase(env), deps.walletPassphrase).verify?.() ??
-              Promise.resolve(undefined),
+              walletProviderFor(
+                ctx,
+                withoutEnvPassphrase(env),
+                deps.walletPassphrase,
+                chain,
+              ).verify?.() ?? Promise.resolve(undefined),
           }
         : {}),
       ...(deps.fetchImpl !== undefined ? { fetchImpl: deps.fetchImpl } : {}),
@@ -1245,6 +1257,8 @@ const UNLOCK_WHY: ReadonlySet<string> = new Set([
   'passphrase_missing',
   'passphrase_wrong',
   'env_passphrase_wrong',
+  'signed_out',
+  'sign_in_unfinished',
   'keychain_locked',
   'wallet_locked',
 ]);
@@ -1426,6 +1440,7 @@ export function walletRow(e: Eligibility, dataDir: string): RouterCheck {
   if (sign.status === 'blocked' && sign.reason === 'env_key_invalid') {
     return { name, status: 'fail', required: true, detail: sign.detail, fix: sign.fix };
   }
+  if (e.signedIn === true) return signedInRow(e);
   const address = e.address ?? 'the wallet';
   if (sign.status === 'ready') {
     if (sign.warning !== undefined) {
@@ -1465,6 +1480,37 @@ export function walletRow(e: Eligibility, dataDir: string): RouterCheck {
     required: false,
     checked: false,
     detail: `could not check whether ${address} unlocks: ${sign.detail}`,
+    ...(sign.reason === 'keychain_locked' ? { fix: KEYCHAIN_LOCKED_FIX } : {}),
+  };
+}
+
+/**
+ * The wallet row of a signed-in computer: can it pay from the person's
+ * balance? It says nothing of how this computer signs, which is not the
+ * person's to manage: when it cannot, the one fix is to sign in again.
+ */
+function signedInRow(e: Eligibility): RouterCheck {
+  const name = 'wallet';
+  const sign = e.canSign;
+  if (sign.status === 'ready') {
+    return {
+      name,
+      status: 'ok',
+      required: true,
+      detail: `signed in: this computer pays from your balance at ${e.address ?? 'its address'}`,
+    };
+  }
+  if (sign.status === 'blocked') {
+    return { name, status: 'warn', required: false, detail: sign.detail, fix: sign.fix };
+  }
+  return {
+    name,
+    status: 'warn',
+    required: false,
+    checked: false,
+    detail: `could not check whether this computer can still use your balance: ${
+      sign.reason === 'unlock_timeout' ? 'the check did not finish in time' : sign.detail
+    }`,
     ...(sign.reason === 'keychain_locked' ? { fix: KEYCHAIN_LOCKED_FIX } : {}),
   };
 }

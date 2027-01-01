@@ -864,6 +864,19 @@ export class ModelTransport {
                 paid.signingStarted = true;
                 return signer.signTransaction(args);
               },
+              // A signed-in balance signs its fee vouchers with this
+              // computer's key: the same mark, and the same signer.
+              ...(signer.voucherSigner !== undefined
+                ? {
+                    voucherSigner: {
+                      address: signer.voucherSigner.address,
+                      signTypedData: (args) => {
+                        paid.signingStarted = true;
+                        return signer.voucherSigner!.signTypedData(args);
+                      },
+                    },
+                  }
+                : {}),
             };
           },
           modelLane: {

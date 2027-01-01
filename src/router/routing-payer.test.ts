@@ -4,15 +4,28 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FileClientChannelStorage } from '@x402/evm/batch-settlement/client/file-storage';
+import { hashTypedData, recoverTypedDataAddress, type Hex, type TypedDataDefinition } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CliError } from '../lib/errors';
 import type { SpendPolicy } from '../lib/policy';
+import { createCrossmintProvider } from '../lib/wallet/crossmint';
 import type { EverVerbSigner } from '../lib/wallet/provider';
+import { writeWalletRecord } from '../lib/wallet/store';
+import {
+  KNOWN_PASSPHRASE,
+  signedInRecord,
+  signerTheWalletSees,
+  walletOfRecord,
+} from '../lib/wallet/test-support';
 import { readSpendSummary } from '../lib/wallet/spend';
 import { unlockDetails, type UnlockReason } from '../lib/wallet-unlock';
 import type { CommandContext } from '../context';
-import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from '@x402/core/http';
+import {
+  decodePaymentRequiredHeader,
+  decodePaymentSignatureHeader,
+  encodePaymentRequiredHeader,
+} from '@x402/core/http';
 import { CLIENT_ACCEPTS, requestDecision, RouteSkipped } from './decision';
 import { checkEligibility } from './eligibility-check';
 import {
@@ -137,14 +150,18 @@ const ctx = (): CommandContext => ({
 });
 
 /** One routing call the way the hook and the tool make it. */
-async function routeOnce(p: RoutingPayer, router: FakeRouter) {
+async function routeOnce(
+  p: RoutingPayer,
+  router: FakeRouter,
+  fetchImpl: typeof fetch = router.fetch,
+) {
   return requestDecision(
     'tool',
     { query: 'q' },
     {
       ctx: ctx(),
       baseUrl: BASE,
-      fetchImpl: router.fetch,
+      fetchImpl,
       timeoutMs: 3_500,
       route: p.routeFor(BASE),
     },
@@ -2089,5 +2106,126 @@ describe('RoutingPayer and the wallet verdict', () => {
     const offSeen: PayerObservation[] = [];
     await routeOnce(payer(off, { observe: (u) => offSeen.push(u) }), off);
     expect(offSeen).toEqual([]);
+  });
+});
+
+describe('a signed-in balance', () => {
+  /** The real signed-in provider over a throwaway key, and what each of its two signers was asked to sign. */
+  async function signedIn() {
+    const key = generatePrivateKey();
+    const record = await signedInRecord(key);
+    const walletDir = join(dir, 'signed-in');
+    await writeWalletRecord(walletDir, record);
+    const provider = createCrossmintProvider({
+      dir: walletDir,
+      env: { TENJIN_WALLET_PASSPHRASE: KNOWN_PASSPHRASE },
+      passphrase: { platform: 'openbsd' as NodeJS.Platform },
+      chain: { accepts: async () => 'accepted' },
+    });
+    const asked = { balance: [] as TypedDataDefinition[], computer: [] as TypedDataDefinition[] };
+    const getSigner = async (): Promise<EverVerbSigner> => {
+      const signer = await provider.getSigner();
+      return {
+        ...signer,
+        signTypedData: (args) => {
+          asked.balance.push(args);
+          return signer.signTypedData(args);
+        },
+        voucherSigner: {
+          address: signer.voucherSigner!.address,
+          signTypedData: (args) => {
+            asked.computer.push(args);
+            return signer.voucherSigner!.signTypedData(args);
+          },
+        },
+      };
+    };
+    return { getSigner, asked, wallet: walletOfRecord(record), computer: privateKeyToAccount(key) };
+  }
+
+  /** The router's fetch, keeping each payment header it was sent. */
+  function recording(router: FakeRouter) {
+    const sent: string[] = [];
+    const fetchImpl: typeof fetch = (input, init) => {
+      // Read without consuming the request's body, which the router reads next.
+      const headers = new Headers(input instanceof Request ? input.headers : undefined);
+      new Headers(init?.headers).forEach((value, name) => headers.set(name, value));
+      const header = headers.get('payment-signature');
+      if (header !== null) sent.push(header);
+      return router.fetch(input, init);
+    };
+    return { sent, fetchImpl };
+  }
+
+  // A seller checks a voucher with a plain recovery against the channel's
+  // `payerAuthorizer`, and the deposit against the wallet it leaves. If the
+  // balance signed the voucher, or the computer's key the deposit, the seller
+  // refuses every routed call of a signed-in person.
+  it("deposits from the balance and signs vouchers with this computer's key", async () => {
+    const { getSigner, asked, wallet, computer } = await signedIn();
+    const router = new FakeRouter();
+    const { sent, fetchImpl } = recording(router);
+    const p = payer(router, { getSigner, fetchImpl });
+    expect((await routeOnce(p, router, fetchImpl)).status).toBe('decided');
+    expect(router.deposits).toBe(1);
+    expect(router.settledFees).toBe(1);
+
+    const payloads = sent.map(
+      (header) =>
+        decodePaymentSignatureHeader(header).payload as {
+          type: string;
+          channelConfig: { payer: string; payerAuthorizer: string };
+          voucher: { signature: Hex };
+          deposit?: {
+            authorization: { erc3009Authorization: { signature: Hex } };
+          };
+        },
+    );
+    const deposit = payloads.find((payload) => payload.type === 'deposit')!;
+    expect(deposit.channelConfig.payer.toLowerCase()).toBe(wallet.address.toLowerCase());
+    expect(deposit.channelConfig.payerAuthorizer.toLowerCase()).toBe(
+      computer.address.toLowerCase(),
+    );
+
+    // The balance was asked for the deposit only, and the wallet accepts it.
+    expect(asked.balance.map((a) => a.primaryType)).toEqual(['ReceiveWithAuthorization']);
+    expect((asked.balance[0]!.message as { from: string }).from).toBe(wallet.address);
+    expect(
+      await signerTheWalletSees(
+        wallet,
+        hashTypedData(asked.balance[0]!),
+        deposit.deposit!.authorization.erc3009Authorization.signature,
+      ),
+    ).toBe(computer.address);
+
+    // Every voucher is a plain signature of this computer's key.
+    expect(asked.computer.length).toBe(payloads.length);
+    for (const [i, payload] of payloads.entries()) {
+      expect(asked.computer[i]!.primaryType).toBe('Voucher');
+      expect(
+        await recoverTypedDataAddress({
+          ...asked.computer[i]!,
+          signature: payload.voucher.signature,
+        }),
+      ).toBe(computer.address);
+    }
+    // The channel is filed under the balance, where status and refunds look.
+    expect(await readdir(join(payerDir(dir, wallet.address), 'client'))).toHaveLength(1);
+  });
+
+  // What a wallet saved on this computer gets must not move: it authorizes
+  // its own vouchers, so its channel id and its saved channel stay the same.
+  it('leaves a local wallet its own voucher signer', async () => {
+    const router = new FakeRouter();
+    const { sent, fetchImpl } = recording(router);
+    const p = payer(router, { fetchImpl });
+    expect((await routeOnce(p, router, fetchImpl)).status).toBe('decided');
+    const config = (
+      decodePaymentSignatureHeader(sent[0]!).payload as {
+        channelConfig: { payer: string; payerAuthorizer: string };
+      }
+    ).channelConfig;
+    expect(config.payer).toBe(wallet.address);
+    expect(config.payerAuthorizer).toBe(wallet.address);
   });
 });
