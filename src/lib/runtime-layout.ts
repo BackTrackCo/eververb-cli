@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defaultDataDir, isDefaultDataDir, runtimeDir } from './paths';
+import { isPluginCopy } from './plugin-copy';
 import { isNewer, parseVersion } from './version-order';
 
 /**
@@ -105,9 +106,10 @@ export function runtimeBuild(moduleDir: string): { root: string; cli: string } |
  * The runtime to hand a command to, or null to run this build. A copy outside
  * the runtime (npm's, found first on PATH) defers to the runtime's current
  * version when it is the same or newer, so an old npm copy never answers for a
- * machine that has moved on. Null for a runtime build itself, a non-default
- * data dir, no state, an older current, a current whose files are gone, or any
- * error.
+ * machine that has moved on. Null for a runtime build itself, the copy inside
+ * the Claude Code plugin (Claude Code runs that copy's server, so its typed
+ * commands must be the same build), a non-default data dir, no state, an older
+ * current, a current whose files are gone, or any error.
  */
 export function handoffTarget(
   moduleUrl: string,
@@ -116,7 +118,8 @@ export function handoffTarget(
   home: string = homedir(),
 ): { node: string; entry: string } | null {
   try {
-    if (runtimeBuild(dirname(fileURLToPath(moduleUrl))) !== null) return null;
+    const moduleDir = dirname(fileURLToPath(moduleUrl));
+    if (runtimeBuild(moduleDir) !== null || isPluginCopy(moduleDir)) return null;
     const override = env.TENJIN_DATA_DIR;
     const fallback = defaultDataDir(home);
     const dir = override !== undefined && override.length > 0 ? resolve(override) : fallback;

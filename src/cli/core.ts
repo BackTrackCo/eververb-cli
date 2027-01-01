@@ -60,6 +60,7 @@ Learn more:
     )
     .action(async function (this: Command) {
       await runCommand('install', this, async (ctx) => {
+        (await import('../router/plugin-inside')).refuseInsidePlugin('install');
         const o = this.opts();
         const harness = o.harness as Harness | undefined;
         if (harness === 'codex' && o.refresh === true) {
@@ -151,6 +152,7 @@ Learn more:
     .option('--all', "remove every EverVerb install: your user install and each project's")
     .action(async function (this: Command) {
       await runCommand('uninstall', this, async (ctx) => {
+        (await import('../router/plugin-inside')).refuseInsidePlugin('uninstall');
         const o = this.opts();
         const harness = o.harness as Harness | undefined;
         const project = o.project as string | true | undefined;

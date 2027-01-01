@@ -207,6 +207,37 @@ describe('aliveMain', () => {
     });
   });
 
+  it("rewrites the line the person reads when the plugin's own copy asks for it", async () => {
+    // The plugin copy names its launcher's full path here (plugin-inside.ts);
+    // the model's context is left as it is.
+    await writeFile(join(dir, 'wallet.json'), '{ not json');
+    const said = async (person?: (text: string) => string) => {
+      let written = '';
+      await aliveMain({
+        dataDir: dir,
+        version: '1',
+        env: {},
+        readEvent: async () => JSON.stringify({ session_id: 's' }),
+        stdout: {
+          write: (chunk: string, cb?: () => void) => {
+            written += chunk;
+            cb?.();
+            return true;
+          },
+        } as unknown as Pick<NodeJS.WritableStream, 'write'>,
+        ...(person !== undefined ? { person } : {}),
+      });
+      return JSON.parse(written) as { systemMessage: string; hookSpecificOutput: unknown };
+    };
+    const plain = await said();
+    const rewritten = await said((text) => text.replaceAll('eververb', '/p/bin/eververb'));
+    expect(plain.systemMessage).toContain('eververb');
+    expect(rewritten.systemMessage).toBe(
+      plain.systemMessage.replaceAll('eververb', '/p/bin/eververb'),
+    );
+    expect(rewritten.hookSpecificOutput).toEqual(plain.hookSpecificOutput);
+  });
+
   it('writes nothing when there is nothing definite to say', async () => {
     const write = vi.fn();
     await aliveMain({

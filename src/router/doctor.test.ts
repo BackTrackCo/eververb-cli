@@ -4,6 +4,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import pkg from '../../package.json';
 import { CliError } from '../lib/errors';
+import { placePluginCopy } from '../lib/plugin-copy-test-utils';
 import { createLocalProvider } from '../lib/wallet/local';
 import { REPAIR_CLAUSE, type UnlockReason } from '../lib/wallet-unlock';
 import type { CommandContext } from '../context';
@@ -24,6 +25,7 @@ import {
 import { canPayRouting, canSign, type SignVerdict, type Verdict } from './eligibility';
 import { CHANNEL_DEPOSIT_ATOMIC } from './fee';
 import { checkEligibility, type Eligibility } from './eligibility-check';
+import { HOSTS_FILE } from './hosts';
 import { installSandbox, probe400 } from './install-test-utils';
 import { LAUNCHER_MARKER, renderHostFiles } from './plugin-files';
 import type { RouterCheck } from './reachability';
@@ -663,6 +665,48 @@ describe('runRouterDoctor, with its seams injected', () => {
     expect((out as { humanLines: string[] }).humanLines.at(-1)).toBe(
       `${checks.length} checks, 1 to act on, 1 not checked.`,
     );
+  });
+
+  describe("from the Claude Code plugin's own copy", () => {
+    const inside = () => ({
+      moduleDir: placePluginCopy(join(root, 'cache', 'eververb')),
+      eligibility: async () => eligibility(),
+    });
+
+    it('checks the copy and its session, and never sends the person to install or update', async () => {
+      // Caught: a plugin user told to run `eververb install`, which the copy
+      // refuses, because Claude Code's list names no script install.
+      await fake.respond('list', '[]');
+      const idle = await run(inside());
+      expect(idle.by.plugin).toMatchObject({ status: 'ok', required: true });
+      expect(idle.by.plugin?.detail).toContain(join(root, 'cache', 'eververb'));
+      expect(idle.by['router server']).toMatchObject({ status: 'warn', required: false });
+      for (const check of idle.checks) {
+        expect(check.fix ?? '').not.toMatch(/eververb (install|update)/);
+      }
+      expect(idle.checks.map((c) => c.name)).not.toContain('runtime');
+
+      const live = observation({ cwd: work });
+      const served = await run({
+        ...inside(),
+        readObservations: async () => [live],
+        listProcesses: async () => ({
+          routers: [
+            { pid: live.pid, startedAt: live.startedAt, kind: 'plugin', underClaude: true },
+          ],
+          claude: [],
+        }),
+      });
+      expect(served.by['router server']).toMatchObject({ status: 'ok' });
+    });
+
+    it('says the installer is the router when both are on the machine', async () => {
+      await writeFile(join(data, HOSTS_FILE), JSON.stringify({ hosts: ['claude'] }));
+      const { by } = await run(inside());
+      expect(by.plugin).toMatchObject({ status: 'warn', required: false });
+      expect(by.plugin?.fix).toContain('/plugin');
+      expect(by['router server']).toBeUndefined();
+    });
   });
 
   it('uses the real session after reload instead of a failing standalone MCP probe', async () => {

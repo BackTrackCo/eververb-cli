@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# The self-contained Claude Code plugin `pnpm build` assembles (scripts/build-plugin.mjs).
+dist-plugin/
 # esbuild metafiles tsup.config.ts writes for scripts/check-bundled-packages.mjs.
 .bundle-meta/
 *.log

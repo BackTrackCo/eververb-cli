@@ -12,6 +12,7 @@ import {
   recordAutoUpdate,
   TLS_OFF,
 } from './auto-update';
+import { placePluginCopy } from './plugin-copy-test-utils';
 import { nodeBinPath, versionEntry } from './runtime-layout';
 
 const NOW = Date.parse('2026-10-22T12:00:00.000Z');
@@ -83,6 +84,22 @@ const run = (
 const record = () => JSON.parse(readFileSync(join(root, AUTO_UPDATE_FILE), 'utf8')) as object;
 
 describe('maybeAutoUpdate', () => {
+  it('never starts from the copy inside the Claude Code plugin, which Claude Code updates', () => {
+    // Caught: a plugin session moving a runtime a script install left behind.
+    runtime();
+    const r = recorder();
+    maybeAutoUpdate({
+      dataDir,
+      env: {},
+      home,
+      now: () => NOW,
+      spawnImpl: r.impl,
+      moduleDir: placePluginCopy(join(home, 'cache', 'eververb')),
+    });
+    expect(r.calls).toHaveLength(0);
+    expect(existsSync(join(root, AUTO_UPDATE_FILE))).toBe(false);
+  });
+
   it('starts `update --background` on the runtime’s own Node, detached and unref’d, and stamps it', () => {
     const { node, entry } = runtime();
     const r = recorder();

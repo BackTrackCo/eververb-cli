@@ -1,4 +1,5 @@
 dist/
+dist-plugin/
 pnpm-lock.yaml
 # Rewritten by the changesets release action in its own JSON style
 # (multi-line arrays), which prettier disagrees with. Bot-owned, not ours.

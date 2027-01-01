@@ -197,6 +197,8 @@ export async function resolveWallet(
     };
   }
   if (skipReason !== undefined) {
+    // `--no-wallet` is a decision; a dry run is not.
+    if (skipReason === 'flag') await noWalletOnPurpose(ctx.dataDir);
     return { status: 'skipped', reason: skipReason, fix: walletFix(skipReason) };
   }
 
@@ -204,7 +206,10 @@ export async function resolveWallet(
   // takes the default rather than treating silence as a no.
   if (canPrompt) {
     const confirm = deps.confirmWallet ?? defaultConfirm;
-    if (!(await confirm(WALLET_QUESTION))) return { status: 'declined' };
+    if (!(await confirm(WALLET_QUESTION))) {
+      await noWalletOnPurpose(ctx.dataDir);
+      return { status: 'declined' };
+    }
   }
 
   try {
@@ -224,6 +229,16 @@ export async function resolveWallet(
   } catch (err) {
     return createSkip(err);
   }
+}
+
+/**
+ * The person chose to have no wallet, recorded so the Claude Code plugin's own
+ * copy, which makes a wallet the first time it starts, never makes one against
+ * that choice (`router/plugin-inside.ts`). Best effort: nothing here reads it.
+ */
+async function noWalletOnPurpose(dataDir: string): Promise<void> {
+  const { recordWalletDecision } = await import('../router/plugin-inside');
+  await recordWalletDecision(dataDir, 'declined').catch(() => undefined);
 }
 
 /**

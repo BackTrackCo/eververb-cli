@@ -1,11 +1,14 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { defineConfig, type Options } from 'tsup';
 import {
+  INSIDE_EXECUTABLES,
   MOD_FILES,
+  NEED_NODE_FILE,
   PLUGIN_DIR,
   renderCodexHostFiles,
   renderHostFiles,
+  renderSelfContainedPlugin,
 } from './src/router/plugin-files';
 
 /**
@@ -33,6 +36,35 @@ function writeHosts(): void {
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, body);
     }
+  }
+  writeSelfContained(version, mod);
+}
+
+/** Where the self-contained plugin is assembled. Beside `dist`, never in it: it is not part of the npm package. */
+export const SELF_CONTAINED_DIR = join('dist-plugin', PLUGIN_DIR);
+/** The one mod file only the self-contained plugin carries, as written. */
+const NEED_NODE_SOURCE = join('hosts', 'claude-inside', NEED_NODE_FILE);
+
+/**
+ * THE SELF-CONTAINED PLUGIN'S OWN FILES, in `dist-plugin/eververb`: every file
+ * but the built CLI, which `scripts/build-plugin.mjs` copies in once both
+ * builds here have finished (this hook runs when the first one has). The
+ * folder is cleared first, so a file a past render wrote never outlives it.
+ */
+function writeSelfContained(
+  version: string,
+  mod: Record<(typeof MOD_FILES)[number], string>,
+): void {
+  rmSync(SELF_CONTAINED_DIR, { recursive: true, force: true });
+  const files = renderSelfContainedPlugin(version, {
+    mod,
+    needNode: readFileSync(NEED_NODE_SOURCE, 'utf8'),
+  });
+  for (const [path, body] of Object.entries(files)) {
+    const target = join(SELF_CONTAINED_DIR, path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, body);
+    if (INSIDE_EXECUTABLES.includes(path)) chmodSync(target, 0o755);
   }
 }
 
