@@ -62,7 +62,7 @@ export const LOCAL_HOOK_TIMEOUT_SECONDS = 5;
 
 /** The subagent tool, under its current name and its older one. */
 export const DELEGATION_MATCHER = 'Agent|Task';
-/** The host's question to the user, watched before it is asked and after. */
+/** The host's question to the user, watched after the user answers it. */
 export const ASK_MATCHER = 'AskUserQuestion';
 
 /**
@@ -186,17 +186,15 @@ function command(launch: ExecLaunch): unknown[] {
 }
 
 /**
- * The four routing legs: the user's prompt, a delegated task, and the host's
- * question to the user, before it is asked, when a service could stand in for
- * what it asks for, and after, with the user's answers read as their own
- * words. The host's own web searches and page fetches have none: nothing about
- * them is sent.
+ * The three routing legs: the user's prompt, a delegated task, and the user's
+ * answers to the host's question, read as their own words. The question itself
+ * is never routed before it is asked. The host's own web searches and page
+ * fetches have no leg: nothing about them is sent.
  */
 export function routerHookPlan(): { event: string; matcher?: string; hooks: unknown[] }[] {
   return [
     { event: 'UserPromptSubmit', hooks: leg('prompt') },
     { event: 'PreToolUse', matcher: DELEGATION_MATCHER, hooks: leg('agent') },
-    { event: 'PreToolUse', matcher: ASK_MATCHER, hooks: leg('ask') },
     { event: 'PostToolUse', matcher: ASK_MATCHER, hooks: leg('answer') },
   ];
 }
@@ -205,7 +203,7 @@ export function routerHookPlan(): { event: string; matcher?: string; hooks: unkn
 export const MOD_MODULE = './register.tsx';
 
 /**
- * `hooks/hooks.json`: the `alive` leg, the four routing legs and the two
+ * `hooks/hooks.json`: the `alive` leg, the three routing legs and the two
  * permission answers, and the mod's module when `o.mod` carries it. `o.node`
  * runs all three commands, the answers included, so the runtime render names
  * no `node` from PATH at all.

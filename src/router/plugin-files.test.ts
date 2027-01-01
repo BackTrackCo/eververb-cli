@@ -150,12 +150,11 @@ describe('the mod', () => {
 });
 
 describe("the plugin's hooks", () => {
-  it('carry the four routing legs as mcp_tool calls on the plugin server, with the same inputs and timeouts', () => {
+  it('carry the three routing legs as mcp_tool calls on the plugin server, with the same inputs and timeouts', () => {
     const { hooks } = renderPluginHooks();
     expect(hooks.UserPromptSubmit).toEqual([{ hooks: leg('prompt') }]);
     expect(hooks.PreToolUse).toEqual([
       { matcher: 'Agent|Task', hooks: leg('agent') },
-      { matcher: 'AskUserQuestion', hooks: leg('ask') },
       { matcher: 'mcp__plugin_eververb_router__hook', hooks: command(DENY_HOOK) },
       {
         matcher: 'mcp__plugin_eververb_router__request|mcp__plugin_eververb_router__subagent',

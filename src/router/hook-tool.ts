@@ -9,7 +9,7 @@
  */
 
 /** The routing legs, one per hook entry `install` writes. */
-export const HOOK_KINDS = ['prompt', 'agent', 'ask', 'answer'] as const;
+export const HOOK_KINDS = ['prompt', 'agent', 'answer'] as const;
 export type HookKind = (typeof HOOK_KINDS)[number];
 
 /** The web search and page fetch legs an earlier plugin registered. A session
@@ -32,7 +32,6 @@ const CALL = ['tool_name', 'tool_input', 'tool_use_id', 'agent_id', 'agent_type'
 const FIELDS: Record<HookKind, readonly string[]> = {
   prompt: [...COMMON, 'prompt'],
   agent: [...COMMON, ...CALL],
-  ask: [...COMMON, ...CALL],
   answer: [...COMMON, ...CALL, 'tool_response'],
 };
 

@@ -107,7 +107,7 @@ Bash(eververb usage:*)
 
 ## What the hooks send
 
-Routing sends the current prompt and at most six earlier messages, bounded to 16 KiB after known-secret masking. It excludes tool-result bodies and harness metadata. Delegated tasks, questions and your answers can also be routed with that context. Search terms and URLs are routed only in Codex, or in Claude Code when EverVerb's picks run automatically. Codex reports a search or fetch that came back short by its status, size or error, never the page or the results. Pasted text may be marked separately, but still reaches the router. Known-secret masking reduces exposure; it cannot identify every secret. This masking applies to routing.
+Routing sends the current prompt and at most six earlier messages, bounded to 16 KiB after known-secret masking. It excludes tool-result bodies and harness metadata. Delegated tasks and your answers to the agent's questions can also be routed with that context. The agent's questions themselves are not sent. Search terms and URLs are routed only in Codex, or in Claude Code when EverVerb's picks run automatically. Codex reports a search or fetch that came back short by its status, size or error, never the page or the results. Pasted text may be marked separately, but still reaches the router. Known-secret masking reduces exposure; it cannot identify every secret. This masking applies to routing.
 
 For a turn containing links, EverVerb reads the repository's Git remote hosts locally to mark matching links as your own, so the router can leave them to native tools. It sends those already-present links with that classification, not the Git config or remote credentials.
 
