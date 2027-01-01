@@ -18,8 +18,8 @@ import { readSpendSummary, spentOf } from '../lib/spend-ledger';
  *
  * A call with need above room is asked about: the quote is the shortfall measured against every one
  * of those, nothing is sent and no worker starts. The tool payer's rule applies to the yes: it
- * lifts the per-call limit and the day's budget for ONE payment, as an approved payment, the
- * allowlist still holds, and the approval is spent by that payment's whole voucher ceiling. What
+ * lifts the per-call limit and the day's budget for ONE payment, as an approved payment,
+ * and the approval is spent by that payment's whole voucher ceiling. What
  * the seller then charges less than that ceiling is dropped, not returned: the next call asks
  * again for what it needs. The day's budget counts every automatic charge and pending reservation.
  */

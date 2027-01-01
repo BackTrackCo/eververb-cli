@@ -186,6 +186,14 @@ export function buildProgram(io: Io, setExit: (code: number) => void): Command {
     } catch (err) {
       setExit(emitFailure(io, command, err, { json, updateAvailable }).exitCode);
     }
+    // ONE WARNING, to a person at a terminal, of a config list that no longer
+    // limits payments. A script or an agent's call leaves it untold, and
+    // `uninstall` and a refresh add no file.
+    if (io.isTTY && !json && command !== 'uninstall' && !refreshRun) {
+      const { allowlistNotice } = await import('./router/terms-notice');
+      const notice = await allowlistNotice(dataDir(process.env));
+      if (notice !== null) io.stderr.write(`warning: ${notice}\n`);
+    }
     // AFTER the envelope, for every command and both outcomes: neither of these
     // may delay a command's output, touch stdout, or move its exit code, and
     // neither ever rejects. The nudge resolves its own data dir because a failed

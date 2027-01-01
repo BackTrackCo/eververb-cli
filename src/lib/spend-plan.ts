@@ -1,5 +1,6 @@
-import { evaluatePlan, type SpendPolicy } from './policy';
+import { evaluatePlan, type PolicyEvaluation, type SpendPolicy } from './policy';
 import { readSpendSummary, spentOf } from './spend-ledger';
+import { createLocalSpendAuthorizer } from './wallet/spend';
 import {
   quoteClosed,
   readQuote,
@@ -14,7 +15,8 @@ import {
  * payments it will make at their quoted amounts: its plan. The plan's total
  * meets the automatic limits once, before anything is signed: `maxAutoSpend`
  * for the whole call and the rolling day's `sessionBudget`. Under them it
- * runs. Over them nothing is paid; on a host that asks
+ * runs; a plan asked to be held keeps its room in the ledger until each
+ * payment draws it or the call ends. Over them nothing is paid; on a host that asks
  * the user, the router keeps the plan as a quote for their yes
  * (`spend-quotes.ts`), and a quote they approved may pass both limits. No
  * balance is read: the facilitator verifies funds when each payment settles,
@@ -29,7 +31,7 @@ import {
 
 export interface PlannedPayment {
   amountAtomic: bigint;
-  /** The payee's host: the policy's creator identity. */
+  /** The payee's host. */
   creator: string;
 }
 
@@ -39,14 +41,20 @@ export interface PlanSlot {
   readonly amountAtomic: bigint;
   /** A person said yes to the plan, so it is theirs, not automatic. */
   readonly approved: boolean;
+  /** The ledger hold of a held plan's payment, which the payment draws. */
+  readonly reservationId?: string;
 }
 
 const minted = new WeakSet<PlanSlot>();
 const spent = new WeakSet<PlanSlot>();
 const shortOfFunds = new WeakSet<PlanSlot>();
 
-function mint(amountAtomic: bigint, approved: boolean): PlanSlot {
-  const slot: PlanSlot = Object.freeze({ amountAtomic, approved });
+function mint(amountAtomic: bigint, approved: boolean, reservationId?: string): PlanSlot {
+  const slot: PlanSlot = Object.freeze({
+    amountAtomic,
+    approved,
+    ...(reservationId !== undefined ? { reservationId } : {}),
+  });
   minted.add(slot);
   return slot;
 }
@@ -65,6 +73,34 @@ export function spendSlot(slot: unknown, amountAtomic: bigint): SlotRefusal | nu
   if (amountAtomic > held.amountAtomic) return 'above_plan';
   spent.add(held);
   return null;
+}
+
+/** A payment was signed, or about to be, on this slot: its hold is the payment's now. */
+export function wasSpent(slot: PlanSlot): boolean {
+  return spent.has(slot);
+}
+
+/** The wallet could not cover the call this unsigned slot was for, so nothing was signed on it. */
+export function markUnfunded(slot: PlanSlot): void {
+  if (minted.has(slot) && !spent.has(slot)) shortOfFunds.add(slot);
+}
+
+/**
+ * FREE THE HOLDS NO PAYMENT USED, once a call has ended. A hold a payment counted is gone
+ * already, so freeing it does nothing. The caller leaves out a slot a payment may still be
+ * drawing.
+ */
+export async function releaseHolds(
+  slots: readonly PlanSlot[],
+  opts: { dataDir: string; policy: SpendPolicy },
+): Promise<void> {
+  const authorizer = createLocalSpendAuthorizer({ dir: opts.dataDir, policy: opts.policy });
+  for (const { reservationId } of slots) {
+    // A ledger that cannot be written keeps the hold until it expires.
+    if (reservationId !== undefined) {
+      await authorizer.release(reservationId).catch(() => undefined);
+    }
+  }
 }
 
 /** The payment signed on this spent slot was refused as short of funds
@@ -87,11 +123,7 @@ export interface PlanOver {
   budgetLeftAtomic: bigint | null;
 }
 
-export type PlanAdmission =
-  | { admitted: PlanSlot[] }
-  | { over: PlanOver }
-  /** A payee outside `allowlistCreators`: no one's yes clears that. */
-  | { refused: { message: string } };
+export type PlanAdmission = { admitted: PlanSlot[] } | { over: PlanOver };
 
 /** Admit a plan against local spend policy, without a balance preflight. */
 export async function admitPlan(
@@ -105,9 +137,28 @@ export async function admitPlan(
      * replaces rather than adds to: counted once, not twice.
      */
     heldAtomic?: bigint;
+    /** Hold the admitted plan's room in the ledger, in the same write that checks it. Each
+     *  slot then names its hold. `heldAtomic` does not apply. */
+    hold?: true;
+    /** With `hold`: the ledger could not be read, and the window restarts. */
+    onCorrupt?: (reason: string) => void;
   },
 ): Promise<PlanAdmission> {
   const totalAtomic = payments.reduce((sum, payment) => sum + payment.amountAtomic, 0n);
+  if (opts.hold === true) {
+    const held = await createLocalSpendAuthorizer({
+      dir: opts.dataDir,
+      policy: opts.policy,
+      ...(opts.now !== undefined ? { now: opts.now } : {}),
+      ...(opts.onCorrupt !== undefined ? { onCorrupt: opts.onCorrupt } : {}),
+    }).holdPlan(payments);
+    if ('refused' in held) {
+      return notAdmitted(held.refused, totalAtomic, opts.policy, held.spentAtomic);
+    }
+    return {
+      admitted: payments.map((payment, i) => mint(payment.amountAtomic, false, held.ids[i])),
+    };
+  }
   const ledger = await readSpendSummary(opts.dataDir, {
     ...(opts.now !== undefined ? { now: opts.now } : {}),
   });
@@ -115,23 +166,31 @@ export async function admitPlan(
   const held = opts.heldAtomic ?? 0n;
   const spentAtomic = ledgerSpent > held ? ledgerSpent - held : 0n;
   const evaluation = evaluatePlan(opts.policy, payments, spentAtomic);
-  if (evaluation.reason === 'not_allowlisted') return { refused: { message: evaluation.message } };
-  const over = evaluation.decision !== 'allow';
-  if (over) {
-    const budget = opts.policy.sessionBudgetAtomic;
-    return {
-      over: {
-        reason:
-          evaluation.reason === 'session_budget_exceeded'
-            ? 'session_budget_exceeded'
-            : 'above_auto_spend',
-        totalAtomic,
-        maxAutoSpendAtomic: opts.policy.maxAutoSpendAtomic,
-        budgetLeftAtomic: budget === null ? null : budget > spentAtomic ? budget - spentAtomic : 0n,
-      },
-    };
+  if (evaluation.decision !== 'allow') {
+    return notAdmitted(evaluation, totalAtomic, opts.policy, spentAtomic);
   }
   return { admitted: payments.map((payment) => mint(payment.amountAtomic, false)) };
+}
+
+/** Why a plan that does not fit was not admitted. */
+function notAdmitted(
+  evaluation: PolicyEvaluation,
+  totalAtomic: bigint,
+  policy: SpendPolicy,
+  spentAtomic: bigint,
+): PlanAdmission {
+  const budget = policy.sessionBudgetAtomic;
+  return {
+    over: {
+      reason:
+        evaluation.reason === 'session_budget_exceeded'
+          ? 'session_budget_exceeded'
+          : 'above_auto_spend',
+      totalAtomic,
+      maxAutoSpendAtomic: policy.maxAutoSpendAtomic,
+      budgetLeftAtomic: budget === null ? null : budget > spentAtomic ? budget - spentAtomic : 0n,
+    },
+  };
 }
 
 /**
@@ -164,8 +223,9 @@ export async function admitQuote(
 /**
  * A SHORT WALLET LEAVES AN APPROVED QUOTE OPEN, for the person to fund the
  * wallet and say yes to the same quote again: reopened when every payment its
- * run signed was refused as short of funds, and at least one was signed. A
- * payment that delivered, or failed any other way, keeps the quote used, so a
+ * run signed was refused as short of funds, and at least one was signed or the
+ * wallet could not cover the run before any was. A payment that delivered, or
+ * failed any other way, keeps the quote used, so a
  * plan is never run twice over a payment that may have settled. Each refused
  * authorization stays counted until reconcile proves it unused. A seller that
  * claims low funds falsely gains nothing a person did not agree to: the
@@ -180,6 +240,7 @@ export async function reopenShortQuote(
   opts: { now?: () => number; releaseClaims: () => Promise<void> },
 ): Promise<boolean> {
   const signed = slots.filter((slot) => spent.has(slot));
-  if (signed.length === 0 || !signed.every((slot) => shortOfFunds.has(slot))) return false;
+  if (!signed.every((slot) => shortOfFunds.has(slot))) return false;
+  if (!slots.some((slot) => shortOfFunds.has(slot))) return false;
   return 'quote' in (await reopenQuote(dataDir, id, opts.releaseClaims, opts.now ?? Date.now));
 }

@@ -1,7 +1,7 @@
 import type { ChainRead, LatestBlockRead } from './routing-payer';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { MAX_CHANNEL_DEPOSIT_ATOMIC } from './fee';
+import { ROUTING_DEPOSIT_TARGET_ATOMIC } from './fee';
 import { x402Client } from '@x402/core/client';
 import { toClientEvmSigner } from '@x402/evm';
 import {
@@ -68,7 +68,7 @@ export type PaymentApproval = {
  * EVERY VOUCHER COUNTS AGAINST THE PERSON'S LIMITS, a pre-funded channel's too. A voucher spends
  * from money already in the channel, so no wallet payment shows it: without this the daily
  * budget never saw a call a funded channel paid. The call's ceiling is authorized (per-call
- * limit, daily budget, allowlist) before the voucher is signed, and what the seller charged is
+ * limit, daily budget) before the voucher is signed, and what the seller charged is
  * committed after. A ceiling that was sent and never answered stays committed in full.
  */
 /** How often a running call renews its own spend hold, at most. */
@@ -109,7 +109,7 @@ export class VoucherSpend {
     let approved = false;
     // THE TOOL PAYER'S RULE: a payment over the per-call limit or the day's budget is the
     // person's to approve, and their yes (a quote for this job) pays that one payment as an
-    // approved payment: the allowlist still applies, and it is recorded in the ledger as
+    // approved payment, recorded in the ledger as
     // approved spend, not in the automatic budget. The approval is spent before the payment is
     // created and given back where it is still refused, so it pays once.
     if (
@@ -210,7 +210,7 @@ export const neonVoucherKey = (voucher: { channelId: string; maxClaimableAtomic:
 
 /**
  * HOW MUCH A DEPOSIT PUTS INTO THE CHANNEL: $0.25 at a time, as the routing channel tops up
- * ({@link MAX_CHANNEL_DEPOSIT_ATOMIC}), and more only where one turn needs more: the call's own
+ * ({@link ROUTING_DEPOSIT_TARGET_ATOMIC}), and more only where one turn needs more: the call's own
  * ceiling less what the channel holds, or the long turn a funding call pays for. It is never
  * less than the seller's own minimum, and never puts more in the channel than the call's room:
  * the person's limit for one call (or what they approved for it), stepped down by the job's
@@ -251,7 +251,7 @@ export async function channelDeposit(
       `The seller takes a deposit of at least ${dollars(seller)}, more than your limits leave for this call (${dollars(room)})`,
     );
   const want = ctx.wantAtomic ?? 0n;
-  let deposit = MAX_CHANNEL_DEPOSIT_ATOMIC;
+  let deposit = ROUTING_DEPOSIT_TARGET_ATOMIC;
   if (needed > deposit) deposit = needed;
   if (want > deposit) deposit = want;
   if (deposit > room) deposit = room;

@@ -3,13 +3,15 @@ import { CliError } from '../lib/errors';
 import { toMoney } from '../lib/money';
 import { resolveContextSettings } from '../lib/settings';
 import { resolveWalletProvider } from '../lib/wallet';
+import type { WalletProvider } from '../lib/wallet/provider';
 import type { CommandContext, CommandResult } from '../context';
 import { BatchSeller } from '../router/neon-seller';
 import { NeonRefunds, type ChannelEntry, type WithdrawChain } from '../router/neon-refund';
 import { withdrawChain } from '../router/neon-withdraw';
 import { ModelJobStore } from '../router/model-job';
 import { resolveNeonVoucherCalls } from '../router/neon-transport';
-import { chainReader } from '../router/routing-payer';
+import { chainReader, type ChainRead } from '../router/routing-payer';
+import { refundRouting, type RoutingRefund } from '../router/routing-refund';
 
 const dollars = (atomic: string) => `$${toMoney(atomic).usd}`;
 
@@ -34,18 +36,55 @@ function line(entry: ChannelEntry): string {
   }
 }
 
+/** The routing channel in a person's words; none for one that held nothing. */
+function routingLines(routing: RoutingRefund): string[] {
+  if (routing.state === 'empty') return [];
+  if (routing.state === 'refunded') {
+    const amount = routing.refundedAtomic ? ` ${dollars(routing.refundedAtomic)}` : '';
+    return [
+      `● Routing fees: refunded${amount} to your wallet`,
+      '  A later paid call sets money aside again.',
+    ];
+  }
+  return [
+    `✗ Routing fees: not refunded yet${routing.note ? ` (${routing.note})` : ''}. Run \`eververb refund\` again.`,
+  ];
+}
+
+/** One part of the refund, which fails by itself. */
+async function part<T>(
+  run: () => Promise<T>,
+): Promise<{ ok: true; value: T } | { ok: false; error: unknown; note: string }> {
+  try {
+    return { ok: true, value: await run() };
+  } catch (error) {
+    const note = error instanceof Error ? error.message : String(error);
+    return { ok: false, error, note: note.slice(0, 400) };
+  }
+}
+
 /**
- * `eververb refund`: asks again for the remainder of every Neon channel a job left, from the seller
+ * `eververb refund`: returns what is left of the money set aside for routing fees
+ * ({@link refundRouting}), and asks again for the remainder of every Neon channel a job left, from the seller
  * and payee each job was paid under (saved with the job, never looked up again). A seller that
  * does not answer the cooperative refund gets the channel's timed on-chain withdrawal, which
  * costs a little gas and waits the channel's delay before it can be finished.
  */
 export async function runRefund(
   ctx: CommandContext,
-  deps: { refunds?: NeonRefunds; chain?: WithdrawChain } = {},
+  deps: {
+    refunds?: NeonRefunds;
+    chain?: WithdrawChain;
+    provider?: WalletProvider;
+    fetchImpl?: typeof fetch;
+    readContract?: ChainRead;
+  } = {},
 ): Promise<CommandResult> {
   const settings = await resolveContextSettings(ctx);
-  const provider = resolveWalletProvider(ctx, {});
+  const provider = resolveWalletProvider(
+    ctx,
+    deps.provider !== undefined ? { provider: deps.provider } : {},
+  );
   const refunds =
     deps.refunds ??
     new NeonRefunds({
@@ -66,10 +105,27 @@ export async function runRefund(
           readContract: chainReader(settings.rpcUrl),
         }),
     });
-  const chain =
-    deps.chain ?? withdrawChain({ signer: await provider.getSigner(), rpcUrl: settings.rpcUrl });
-  const channels = await refunds.retry(chain);
+  // Both parts need the signer: it is read once.
+  let reading: ReturnType<WalletProvider['getSigner']> | undefined;
+  const signer = () => (reading ??= provider.getSigner());
+  const neon = await part(async () =>
+    refunds.retry(deps.chain ?? withdrawChain({ signer: await signer(), rpcUrl: settings.rpcUrl })),
+  );
+  const asked = await part(async () =>
+    refundRouting({
+      dataDir: ctx.dataDir,
+      baseUrl: settings.baseUrl,
+      signer: await signer(),
+      readContract: deps.readContract ?? chainReader(settings.rpcUrl),
+      ...(deps.fetchImpl !== undefined ? { fetchImpl: deps.fetchImpl } : {}),
+    }),
+  );
+  // Neither part could ask anything, as with no wallet: the command fails with its fix.
+  if (!neon.ok && !asked.ok) throw neon.error;
+  const channels = neon.ok ? neon.value : [];
   const open = channels.filter((entry) => entry.state !== 'empty');
+  const routing: RoutingRefund = asked.ok ? asked.value : { state: 'failed', note: asked.note };
+  const routed = routingLines(routing);
   return {
     data: {
       channels: channels.map((entry) => ({
@@ -87,10 +143,18 @@ export async function runRefund(
         ...(entry.withdrawal ? { withdrawal: entry.withdrawal } : {}),
         ...(entry.note ? { note: entry.note } : {}),
       })),
+      ...(neon.ok ? {} : { channelsError: neon.note }),
+      routing: { ...routing },
     },
-    humanLines:
-      channels.length === 0
-        ? ['  No Neon channel is on record.']
-        : (open.length > 0 ? open : channels).map(line),
+    humanLines: [
+      ...routed,
+      ...(!neon.ok
+        ? [`✗ Neon channels: not refunded yet (${neon.note}). Run \`eververb refund\` again.`]
+        : channels.length > 0
+          ? (open.length > 0 ? open : channels).map(line)
+          : routed.length > 0
+            ? []
+            : ['  No Neon channel is on record.']),
+    ],
   };
 }

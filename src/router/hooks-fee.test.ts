@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setFlagsFromString } from 'node:v8';
@@ -14,8 +14,7 @@ import { runRequestTool } from './tool';
 import { CliError } from '../lib/errors';
 import { FakeRouter, payerDeps, TEST_POLICY, testSigner } from './fee-test-utils';
 import { RoutingPayer, WALLET_LOW_BACKOFF_MS, type RoutingPayerDeps } from './routing-payer';
-import { requestDecision } from './decision';
-import { writeRouterMemo } from './router-memo';
+import { clearRouterMemo, writeRouterMemo } from './router-memo';
 import { noticeFor } from './notice-markers';
 import { readSpendSummary } from '../lib/wallet/spend';
 import { KEYCHAIN_LOCKED_FIX, unlockDetails, type UnlockReason } from '../lib/wallet-unlock';
@@ -58,6 +57,11 @@ const wallet = privateKeyToAccount(KEY);
 let dir: string;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'router-hooks-fee-'));
+  // These tests are about today's paid flow: the router predates routed tasks.
+  await writeRouterMemo(dir, 'operation-absent', 'https://router.test', {
+    now: Date.now(),
+    ttlMs: 10 ** 12,
+  });
   await mkdir(join(dir, '.git'));
   // What `eververb install` writes, so the fixture's offer clears the spend vet
   // and a prompt carries no Help improve routing question.
@@ -93,6 +97,17 @@ function feeAsked(): {
   }) as typeof fetch;
   return { fetchImpl, calls };
 }
+
+it('on a cold first call asks the free route once, then pays the fee on the paid route', async () => {
+  await clearRouterMemo(dir, 'operation-absent', BASE);
+  const fake = new FakeRouter();
+  fake.body = OFFER;
+  const out = await runPromptHook(prompt(), deps(fake.fetch, payer(fake)));
+  expect(out.action).toBe('execute');
+  expect(fake.log[0]).toBe('POST /api/x402-router unpaid');
+  expect(fake.log.slice(1).every((line) => line.includes('/route'))).toBe(true);
+  expect(fake.settledFees).toBe(1);
+});
 
 function payer(
   fake: FakeRouter,
@@ -244,26 +259,22 @@ describe('the hook legs and the routing fee', () => {
     expect([...fake.channels.values()][0]!.charged).toBe(2n * LEGACY_ROUTING_QUOTE_ATOMIC);
   });
 
-  it('tells the user once, beside the offer, that the deposit set funds aside for routing', async () => {
-    // The line names the deposit and no fee. The fake announces the router's
-    // $0.05 hint, and that is the deposit.
+  it('says nothing about a deposit beside the offer', async () => {
     const fake = new FakeRouter({ amount: '1000' });
     fake.body = OFFER;
     const p = payer(fake);
     const first = await runHookKind('prompt', prompt(), deps(fake.fetch, p));
     expect(contextOf(first)).toContain('CoinMarketCap fits this');
-    expect(systemMessageOf(first)).toBe(
-      'EverVerb set aside $0.05 for routing. It counts toward your spend limits.',
-    );
-    // A voucher from that deposit is nothing new.
-    const second = await runHookKind('prompt', prompt(), deps(fake.fetch, p));
-    expect(systemMessageOf(second)).toBeUndefined();
+    expect(systemMessageOf(first)).toBeUndefined();
     expect(fake.deposits).toBe(1);
   });
 
   it('tells an install that approved the old fee its new routing terms once, never asking', async () => {
-    // An install from before per-answer quotes: nothing records the new terms told.
-    await rm(join(dir, 'router', 'terms'), { recursive: true, force: true });
+    // The previous build already told this install about per-answer quotes.
+    const terms = join(dir, 'router', 'terms');
+    await rm(terms, { recursive: true, force: true });
+    await mkdir(terms);
+    await writeFile(join(terms, 'per-answer-quote'), '');
     const fake = new FakeRouter({ amount: '1000' });
     fake.body = OFFER;
     const p = payer(fake);
@@ -303,34 +314,20 @@ describe('the hook legs and the routing fee', () => {
         systemMessageOf(await runHookKind('prompt', prompt(), deps(fake.fetch, p))) ?? '';
 
       expect(await (first === 'tool' ? tool() : hook())).toContain(TERMS_CHANGED_SENTENCE);
-      expect((await stat(join(dir, 'router', 'terms', 'per-answer-quote'))).isFile()).toBe(true);
       expect(await tool()).not.toContain(TERMS_CHANGED_SENTENCE);
       expect(await hook()).not.toContain(TERMS_CHANGED_SENTENCE);
       expect(fake.settledFees).toBe(3);
     },
   );
 
-  it("tells the person about a start top-up on the next hook leg, never in a tool call's result", async () => {
+  it('says nothing about money a start top-up set aside', async () => {
     const fake = new FakeRouter();
     const p = payer(fake);
     await p.prewarm();
     await p.topUpIfLow(BASE);
     expect(fake.depositedOn).toEqual(['warm']);
-    // The agent's `request` call routes first: its result reads only `deposited`.
-    const tool = p.routeFor(BASE);
-    const ctx = {
-      flags: { json: true, timeout: 5_000 },
-      dataDir: dir,
-      io: { stdout: null, stderr: null, isTTY: false },
-    } as never;
-    await requestDecision(
-      'tool',
-      { query: 'q' },
-      { ctx, baseUrl: BASE, fetchImpl: fake.fetch, timeoutMs: 3_500, route: tool },
-    );
-    expect(tool.deposited?.()).toBe(0n);
     const leg = await runHookKind('prompt', prompt(), deps(fake.fetch, p));
-    expect(systemMessageOf(leg)).toContain('EverVerb set aside $0.05 for routing.');
+    expect(systemMessageOf(leg) ?? '').not.toContain('set aside');
   });
 
   it("skips, and says nothing, when another session's call holds the channel", async () => {
@@ -378,17 +375,16 @@ describe('the hook legs and the routing fee', () => {
       [ASK],
     ],
     [
-      'the daily budget has no room for the deposit',
+      'the daily budget has no room for the fee',
       {
         policy: async () => ({
           maxAutoSpendAtomic: 250_000n,
-          sessionBudgetAtomic: 20_000n,
-          allowlistCreators: [],
+          sessionBudgetAtomic: LEGACY_ROUTING_QUOTE_ATOMIC - 1n,
         }),
       },
       // A spend limit, never checkout: the balance is not the cause.
       'or ask your agent to raise it.',
-      [ASK, WARM_ASK],
+      [ASK],
     ],
   ])(
     'skips the call, paying nothing, when %s, and tells the user once per session',
@@ -463,14 +459,11 @@ describe('the hook legs and the routing fee', () => {
       policy: async () => ({
         maxAutoSpendAtomic: 0n,
         sessionBudgetAtomic: 5_000_000n,
-        allowlistCreators: [],
       }),
     });
     const answer = await runHookKind('prompt', prompt(), deps(fake.fetch, p));
     const notice = systemMessageOf(answer);
-    expect(notice).toContain(
-      'the per-call spend limit cannot cover the routing fee or its deposit',
-    );
+    expect(notice).toContain('the per-call limit does not cover the routing fee');
     expect(notice).toContain('Ask your agent to raise it.');
     expect(notice).not.toContain('eververb config');
     expect(notice).not.toContain('eververb fund');
@@ -525,7 +518,7 @@ describe('the hook legs and the routing fee', () => {
     return { fetchImpl, paid: () => paid, sent };
   }
 
-  it('gives an inline deposit the longer budget on a router with no warm form: a settle at about 4 s is paid and names only the deposit', async () => {
+  it('gives an inline deposit the longer budget on a router with no warm form: a settle at about 4 s is paid', async () => {
     await noWarm();
     const fake = new FakeRouter();
     fake.body = OFFER;
@@ -539,7 +532,6 @@ describe('the hook legs and the routing fee', () => {
     const answer = await call;
     expect(Date.now() - started).toBeGreaterThan(GATE_TIMEOUT_MS);
     expect(contextOf(answer)).toContain('CoinMarketCap fits this');
-    expect(systemMessageOf(answer)).toContain('set aside $0.05 for routing');
     expect(fake.depositedOn).toEqual(['call']);
     expect(fake.log.at(-1)).toBe('POST /api/x402-router/route paid');
     const ledger = await readSpendSummary(dir);
@@ -619,7 +611,7 @@ describe('the hook legs and the routing fee', () => {
     expect(hang.paid()).toBe(1);
   });
 
-  it('returns an inline deposit call that gets no answer inside the gate budget, and counts the deposit', async () => {
+  it('returns an inline deposit call that gets no answer inside the gate budget, and counts the fee', async () => {
     await noWarm();
     holdTime();
     vi.setSystemTime(NOW);
@@ -642,7 +634,9 @@ describe('the hook legs and the routing fee', () => {
     expect(Date.now() - started).toBe(DEPOSIT_GATE_TIMEOUT_MS);
     expect(hang.paid()).toBe(1);
     // It went out and no answer came, so it may have landed: it counts.
-    expect(await readSpendSummary(dir)).toMatchObject({ committedAtomic: '50000' });
+    expect(await readSpendSummary(dir)).toMatchObject({
+      committedAtomic: LEGACY_ROUTING_QUOTE_ATOMIC.toString(),
+    });
   });
 });
 
@@ -739,7 +733,6 @@ describe('wallet notices', () => {
     clock += WALLET_LOW_BACKOFF_MS[0]!;
     const paid = await runHookKind('prompt', prompt(), deps(fake.fetch, p));
     expect(systemMessageOf(paid)?.split('\n')).toContain(PAID_ROUTING_RESTORED);
-    expect(systemMessageOf(paid)).toContain('EverVerb set aside $0.05 for routing.');
   });
 
   it('keeps a low-wallet warning through a free answer and reports paid routing recovery once', async () => {
@@ -778,7 +771,6 @@ describe('wallet notices', () => {
     const p = payer(fake);
     await p.prewarm();
     await p.topUpIfLow(BASE);
-    p.routeFor(BASE).toppedUp?.();
     const deposits = fake.deposits;
     fake.walletAtomic = 0n;
     await noticeFor(dir, 'sess-1', 'wallet_low', NOW);

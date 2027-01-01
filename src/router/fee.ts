@@ -4,6 +4,7 @@ import { evaluateSpendPolicy, type PolicyReason, type SpendPolicy } from '../lib
 import {
   DEPOSIT_DEFERRED,
   NO_PAYER,
+  PAYMENT_UNSUPPORTED,
   TOP_UP_UNAVAILABLE,
   TOPPING_UP,
   type DecisionRoute,
@@ -17,19 +18,14 @@ import { agentFixFor, WALLET_REASONS } from './wallet-reasons';
  * Nothing else pays it: a call without that payer is skipped when the route
  * asks for it.
  *
- * THE SERVER QUOTES, THIS CLIENT CAPS. The fee is the server's to set, so no
- * fee amount lives here: only the ceiling a quote must not pass, like
- * EIP-1559's `maxFeePerGas`, and the spend limits that bound it beside that.
+ * The server quotes the answer. The caller's quote and the user's spending
+ * limits bound what this client will sign.
  */
 
-/**
- * THE ROUTING FEE CEILING, atomic USDC ($0.25): the most one routing answer
- * pays, and the most one routing deposit holds ({@link MAX_CHANNEL_DEPOSIT_ATOMIC}).
- * The router quotes each answer its own fee, usually far below this; a quote
- * at or below it is paid inside the spend limits, and one above it is not
- * paid at all ({@link FEE_ABOVE_CEILING}). It is a limit, not a price.
- */
-export const ROUTING_FEE_CEILING_ATOMIC = 250_000n;
+/** Share of expected provider spend used in estimates and consent text. */
+export const ROUTING_FEE_PERCENT = 5n;
+/** Separate limit for the model router, independent of paid tool routing. */
+export const MODEL_ROUTING_FEE_CEILING_ATOMIC = 250_000n;
 /**
  * THE ROUTER'S FIXED QUOTE ($0.003), which it still offers beside a per-answer
  * quote for the CLIs released before per-answer quotes. This client pays it
@@ -38,13 +34,13 @@ export const ROUTING_FEE_CEILING_ATOMIC = 250_000n;
  * under an empty wallet) sizes from it.
  */
 export const LEGACY_ROUTING_QUOTE_ATOMIC = 3_000n;
-/** The skip reason for a quote above {@link ROUTING_FEE_CEILING_ATOMIC}. */
+/** A quote exceeded the approved fee or model job limit. */
 export const FEE_ABOVE_CEILING = 'fee_above_ceiling';
 /** The deposit hint ($0.05) when a 402 carries no `extra.minDeposit`: the
  *  production server's own, and the one doctor sizes from with no 402. */
 export const CHANNEL_DEPOSIT_ATOMIC = 50_000n;
-/** EverVerb's maximum deposit per top-up ($0.25), independent of the SDK's larger bound. */
-export const MAX_CHANNEL_DEPOSIT_ATOMIC = 250_000n;
+/** Buffer at most this much unless one voucher needs a larger deposit. */
+export const ROUTING_DEPOSIT_TARGET_ATOMIC = 250_000n;
 /** Keep this much USDC outside the routing channel for provider payments. */
 export const ROUTING_WALLET_RESERVE_ATOMIC = 10_000n;
 /** Buffered top-up for a wallet that cannot fit the normal SDK target. */
@@ -52,29 +48,32 @@ export const SMALL_CHANNEL_DEPOSIT_ATOMIC = 10_000n;
 /** Below ten cents liquid, use the small deposit even when the buffer fits. */
 export const SMALL_WALLET_THRESHOLD_ATOMIC = 100_000n;
 
-/** Use the SDK target when it fits at ten cents or more; otherwise use the
+/** Use the suggested target when it fits at ten cents or more; otherwise use the
  * small target, raised for a larger voucher deficit. Shrink to the balance
- * above the reserve; zero refuses less than the deficit. Null is doctor's estimate. */
+ * above the reserve; zero refuses less than the deficit. Null is doctor's estimate.
+ * The reserve is a run's service total, else one cent. */
 export function routingDepositAtomic(o: {
   suggestedAtomic: bigint;
   neededAtomic: bigint;
   balanceAtomic: bigint | null;
+  serviceAtomic?: bigint;
   perCallAtomic: bigint;
   maxAtomic: bigint;
 }): bigint {
   const least = (a: bigint, b: bigint) => (b < a ? b : a);
-  const target = least(least(o.suggestedAtomic, o.perCallAtomic), o.maxAtomic);
+  const buffer = least(o.suggestedAtomic, ROUTING_DEPOSIT_TARGET_ATOMIC);
+  const desired = buffer < o.neededAtomic ? o.neededAtomic : buffer;
+  const target = least(desired, least(o.perCallAtomic, o.maxAtomic));
+  if (target < o.neededAtomic) return 0n;
   if (o.balanceAtomic === null) return target;
-  if (
-    o.balanceAtomic >= SMALL_WALLET_THRESHOLD_ATOMIC &&
-    o.balanceAtomic >= target + ROUTING_WALLET_RESERVE_ATOMIC
-  )
+  const reserve = o.serviceAtomic ?? ROUTING_WALLET_RESERVE_ATOMIC;
+  if (o.balanceAtomic >= SMALL_WALLET_THRESHOLD_ATOMIC && o.balanceAtomic >= target + reserve)
     return target;
   const smaller = least(
     target,
     o.neededAtomic > SMALL_CHANNEL_DEPOSIT_ATOMIC ? o.neededAtomic : SMALL_CHANNEL_DEPOSIT_ATOMIC,
   );
-  const available = o.balanceAtomic - ROUTING_WALLET_RESERVE_ATOMIC;
+  const available = o.balanceAtomic - reserve;
   const amount = least(smaller, available);
   return amount > 0n && amount >= o.neededAtomic ? amount : 0n;
 }
@@ -140,10 +139,11 @@ export function shortOfFunds(o: {
 }
 /** The spend ledger key a deposit's exposure is recorded under, before its id. */
 export const ROUTING_DEPOSIT_KEY = 'routing-deposit:';
+/** The spend ledger key a tool call's routing fee is counted under, before its run id. */
+export const ROUTING_FEE_KEY = 'routing-fee:';
 
 /** A spend refusal, as the reason the call was not paid. */
 const REFUSED: Partial<Record<PolicyReason, string>> = {
-  not_allowlisted: 'not_allowlisted',
   session_budget_exceeded: 'budget_reached',
   above_auto_spend: 'limit_below_deposit',
 };
@@ -154,14 +154,22 @@ export function refusedWhy(reason: PolicyReason): string {
 }
 
 /**
- * THE DEPOSIT IS THE SPEND. It meets the whole policy once, the day's budget
- * included, when the SDK's `depositStrategy` reserves it. Each fee paid from
- * it then gets only the per-payment checks, at the amount quoted: the per-call
- * limit, the creator allowlist (the router's host) and an explicit zero daily
- * limit. It is never refused for the day's running total, which the deposit
- * already consumed. Null when those checks allow the fee.
+ * THE CHECKS OF ONE FEE WITH NO SPEND WRITE, at the amount quoted: the per-call
+ * limit and an explicit zero daily limit. Null when those checks allow the fee.
+ * A worker lane makes them for each fee, its deposit being its spend. A tool's
+ * fee counts toward both limits when it is sent; a run's plan, or a person,
+ * already passed them (`approved`).
  */
-export function feeRefusal(policy: SpendPolicy, host: string, feeAtomic: bigint): string | null {
+export function feeRefusal(
+  policy: SpendPolicy,
+  host: string,
+  feeAtomic: bigint,
+  /** A person said yes to a quote that holds this fee (an operation run's). */
+  approved = false,
+): string | null {
+  // AN APPROVED FEE passes the automatic limits, as every approved quote's
+  // payment does (`spend-plan.ts`).
+  if (approved) return null;
   const evaluation = evaluateSpendPolicy(
     { ...policy, sessionBudgetAtomic: policy.sessionBudgetAtomic === 0n ? 0n : null },
     { mode: 'automatic', amountAtomic: feeAtomic, creator: host, sessionSpentAtomic: 0n },
@@ -169,9 +177,24 @@ export function feeRefusal(policy: SpendPolicy, host: string, feeAtomic: bigint)
   return evaluation.decision === 'allow' ? null : refusedWhy(evaluation.reason);
 }
 
-/** The payer's route for a call to the router at `baseUrl`. `eververb mcp`
- *  passes its payer's; absent, a call goes unpaid. */
-export type RouteFor = (baseUrl: string) => DecisionRoute;
+/** The run a routing fee belongs to, and the hold its plan made for the fee. */
+export interface RunFee {
+  run: string;
+  reservationId?: string;
+}
+
+/** The payer's route for a call to the router at `baseUrl`, narrowed to pay
+ *  no fee above `limitAtomic` when it is given (a task run's fee). `approved`:
+ *  that fee is in a quote a person said yes to, so it passes the automatic
+ *  limits. `serviceAtomic` is the total that must remain for the run's services,
+ *  and `fee` names the run whose fee this is. */
+export type RouteFor = (
+  baseUrl: string,
+  limitAtomic?: bigint,
+  approved?: boolean,
+  serviceAtomic?: bigint,
+  fee?: RunFee,
+) => DecisionRoute;
 
 /**
  * WHY A CALL WAS NOT PAID, for the user: the reason and the fix, keyed by the
@@ -196,34 +219,34 @@ const WALLET_UNPAID: Record<string, { reason: string; fix: string }> = Object.fr
 );
 const UNPAID: Record<string, { reason: string; fix: string }> = {
   wallet_low: {
-    // The least a wallet routes with ({@link routingDepositAtomic}): the
-    // reserve kept for provider payments plus a deposit of one fixed quote,
-    // $0.013. A dearer answer needs more, so the line says "at least".
-    reason: `the wallet holds less than EverVerb needs to set aside for routing (at least $${usd(ROUTING_WALLET_RESERVE_ATOMIC + LEGACY_ROUTING_QUOTE_ATOMIC)})`,
+    // No amount: the call may need its tool's price as well as its fee.
+    reason: 'Your balance is too low for this call.',
     fix: `Add funds with \`eververb fund ${SUGGESTED_FUND_USD}\`.`,
   },
   ...WALLET_UNPAID,
   // A SPEND LIMIT IS NEVER A FUNDING PROBLEM: adding money cannot help, so
   // these never point at checkout. They say the balance is not the cause and
   // name the setting that is.
+  // The name is from when a deposit counted: it is the per-call limit below the
+  // fee of a paid call with no plan.
   limit_below_deposit: {
-    reason: 'the per-call spend limit cannot cover the routing fee or its deposit',
-    fix: 'Your balance is fine; this is the per-call limit. Choose an amount that covers the routing fee or its deposit with `eververb config set maxAutoSpend <usd>`.',
+    reason: 'the per-call limit does not cover the routing fee',
+    fix: 'Your balance is fine; this is the per-call limit. Choose an amount that covers the routing fee with `eververb config set maxAutoSpend <usd>`.',
   },
   budget_reached: {
-    reason: "today's spend limit is used up",
+    reason: "today's remaining spend limit does not cover this call",
     fix: 'Your balance is fine, and adding funds would not help. The limit frees up as the 24 hours pass, or raise it with `eververb config set sessionBudget <usd>`.',
-  },
-  not_allowlisted: {
-    reason: 'allowlistCreators does not include the router',
-    fix: 'Run `eververb doctor`.',
   },
   payment_failed: {
     reason: 'the routing payment failed',
     fix: 'Run `eververb doctor`.',
   },
+  [PAYMENT_UNSUPPORTED]: {
+    reason: 'the router asks for a payment this version cannot make',
+    fix: 'Nothing was signed or paid.',
+  },
   [FEE_ABOVE_CEILING]: {
-    reason: 'the router asks more per call than this install agreed to pay',
+    reason: 'the fee is higher than the fee quoted for this call',
     fix: 'Your usual tools still work.',
   },
   [NO_PAYER]: {
@@ -250,22 +273,17 @@ export function unpaid(why: string): { reason: string; fix: string } | null {
 }
 
 /**
- * The deposit notice, on the next hook after a background top-up or on the
- * routing call that carried it. Each fee is the router's own quote, and the
- * deposit counts toward spend limits once, when it is sent ({@link feeRefusal}).
- */
-export function depositSentence(amountAtomic: bigint): string {
-  return `EverVerb set aside $${usd(amountAtomic)} for routing. It counts toward your spend limits.`;
-}
-
-/**
  * What a call the wallet could not fund says. Routing has not stopped: an
  * answer that needs no payment can still come, so the line says only that
  * this answer went unpaid, and opens no checkout (explicit balance, payment
  * and doctor results keep `unpaid().fix`).
  */
 export const WALLET_LOW_SENTENCE =
-  'Your balance was too low for this routing fee. Free routing still works.';
+  'Your balance was too low for this call. Free routing still works.';
+
+/** A call stopped with a top-up out ({@link TOP_UP_PENDING}): it says no "nothing was paid". */
+export const TOP_UP_PENDING_SENTENCE =
+  'A routing top-up may be on its way, so this call was not routed and no service was paid. A later call uses it once it arrives, and `eververb refund` returns what no fee used.';
 
 /**
  * The one line the user sees, once per session and reason, when a call was not
@@ -296,7 +314,7 @@ export function unpaidSentence(
   const fix = reader === 'agent' ? agentFixFor(why, u.fix) : (PERSON_FIX[why] ?? u.fix);
   const reason =
     why === FEE_ABOVE_CEILING && quotedAtomic !== undefined
-      ? `the router quoted $${usd(quotedAtomic)} a call, more than this install agreed to pay`
+      ? `the fee of $${usd(quotedAtomic)} is higher than the fee quoted for this call`
       : u.reason;
   return `EverVerb could not pay the routing fee (${reason}). Free routing still works. ${fix}`;
 }

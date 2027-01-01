@@ -49,7 +49,7 @@ import {
 } from './neon-seller';
 import { NeonRefunds } from './neon-refund';
 import { runRefund } from '../commands/refund';
-import { MAX_CHANNEL_DEPOSIT_ATOMIC } from './fee';
+import { ROUTING_DEPOSIT_TARGET_ATOMIC } from './fee';
 import { channelConfigOf } from './neon-withdraw';
 import { FileClientChannelStorage } from '@x402/evm/batch-settlement/client/file-storage';
 import { appendPaidRecord, reconcilePayments } from './paid';
@@ -325,7 +325,7 @@ it('keeps the channel config and deposit deadline before sending a paid request'
     provider: { getSigner: async () => account } as never,
     authorizer: createLocalSpendAuthorizer({
       dir: data,
-      policy: { maxAutoSpendAtomic: 1_000_000n, sessionBudgetAtomic: null, allowlistCreators: [] },
+      policy: { maxAutoSpendAtomic: 1_000_000n, sessionBudgetAtomic: null },
     }),
     fetchImpl,
   });
@@ -420,15 +420,6 @@ it('fits a call to the day budget again once the approved room is spent', async 
   expect(rooms[2]).toBeLessThanOrEqual(60_000n);
 });
 
-// A payee the person has not allowed is known before any request: nothing is sent to be quoted.
-it('sends nothing at all to a seller the allowlist does not name', async () => {
-  const { ctx, repo } = await fixture({ allowlistCreators: ['somebody.else'] });
-  const { transport: neon, batch } = withBatch(ctx, async () => batchAnswer());
-  const refused = await neon.messages(job(repo), MESSAGES, signal()).catch((e: unknown) => e);
-  expect((refused as ModelCallFailed).detail).toMatchObject({ cause: 'budget', uncharged: true });
-  expect(batch.post).not.toHaveBeenCalled();
-});
-
 // A 402 to a paid request is the seller's word, not proof: the call stays counted against the job's
 // ceiling, and the deposit authorization it signed goes to the paid record that
 // `eververb payments reconcile` reads, with the time after which the chain can prove it unused.
@@ -475,7 +466,7 @@ it('keeps a call the seller answered 402 uncharged-unproven: counted, with its a
     provider: { getSigner: async () => account } as never,
     authorizer: createLocalSpendAuthorizer({
       dir: data,
-      policy: { maxAutoSpendAtomic: 1_000_000n, sessionBudgetAtomic: null, allowlistCreators: [] },
+      policy: { maxAutoSpendAtomic: 1_000_000n, sessionBudgetAtomic: null },
     }),
     fetchImpl,
   });
@@ -800,7 +791,7 @@ it('deposits $0.25 at a time, more only for a turn that needs more, inside the r
     ...extra,
   });
   // The routing channel's own top-up size.
-  expect(MAX_CHANNEL_DEPOSIT_ATOMIC).toBe(250_000n);
+  expect(ROUTING_DEPOSIT_TARGET_ATOMIC).toBe(250_000n);
   expect(await channelDeposit(at('0'), admit)).toBe(250_000n);
   expect(admitted).toEqual([250_000n]);
   // A channel part full gets the same $0.25, and a nearly full one only what its room leaves.
@@ -958,7 +949,6 @@ describe('the limits a deposit meets', () => {
   const policy = (over: Record<string, unknown>) => ({
     maxAutoSpendAtomic: 1_000_000n,
     sessionBudgetAtomic: 5_000_000n,
-    allowlistCreators: [],
     ...over,
   });
 
@@ -984,16 +974,6 @@ describe('the limits a deposit meets', () => {
     });
     expect(await low(500_000n)).toBe(200_000n);
   });
-
-  it('still refuses a payee the person has not allowed, for any amount', async () => {
-    const { data } = await fixture();
-    const admit = depositAdmitter({
-      dataDir: data,
-      policy: policy({ allowlistCreators: ['someone-else.example'] }) as never,
-      creator: TARGET,
-    });
-    await expect(admit(1n)).rejects.toThrow();
-  });
 });
 
 it('counts every voucher against the daily budget, a pre-funded channel included, at its real charge', async () => {
@@ -1001,7 +981,6 @@ it('counts every voucher against the daily budget, a pre-funded channel included
   const policy = {
     maxAutoSpendAtomic: 250_000n,
     sessionBudgetAtomic: 280_000n,
-    allowlistCreators: [],
   };
   const authorizer = createLocalSpendAuthorizer({ dir: data, policy });
   const spentNow = async () => {
@@ -2253,7 +2232,7 @@ describe('a voucher left unknown, after its channel is provably finished', () =>
     await writeFile(join(data, 'model-jobs', `${id}.neon.json`), JSON.stringify(record));
     const authorizer = createLocalSpendAuthorizer({
       dir: data,
-      policy: { maxAutoSpendAtomic: 1_000_000n, sessionBudgetAtomic: null, allowlistCreators: [] },
+      policy: { maxAutoSpendAtomic: 1_000_000n, sessionBudgetAtomic: null },
     });
     await authorizer.commit(undefined, 571n);
     await authorizer.commit(undefined, 616_949n, { nonce: key });

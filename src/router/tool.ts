@@ -23,6 +23,7 @@ import {
   admitPlan,
   admitQuote,
   reopenShortQuote,
+  wasSpent,
   wasShortOfFunds,
   type PlanSlot,
 } from '../lib/spend-plan';
@@ -56,11 +57,11 @@ import { settingsRefusal, UNREADABLE, type SettingsRefusal } from './settings-ch
 import type { WireSettings } from './settings-wire';
 import {
   DEADLINE_AFTER_PAYMENT_SENT,
+  TOP_UP_PENDING,
   isAccountSpec,
   MAX_INPUT_BYTES,
   reportSpecOutcome,
   requestBrowse,
-  requestDecision,
   requestToolSpec,
   type BrowseRow,
   type DecisionOutcome,
@@ -86,7 +87,7 @@ import {
   type PlanStop,
   type QuotedCall,
 } from './plan';
-import { depositSentence, shortOfFunds, unpaidSentence, type RouteFor } from './fee';
+import { shortOfFunds, TOP_UP_PENDING_SENTENCE, unpaidSentence, type RouteFor } from './fee';
 import { termsNotice } from './terms-notice';
 import { agentFixOf } from './wallet-reasons';
 import { openLookupFooter, SILENT_FOOTER, type LookupFooter } from './progress';
@@ -109,6 +110,19 @@ import {
 } from './paid';
 import { routerSettings, type RouterSettings } from './settings';
 import { markTaken } from './untaken';
+import { requestOffer } from './operation-request';
+import { storeOffer } from './operation-store';
+import {
+  LEGACY_ROUTER,
+  retryOperation,
+  runOperation,
+  runOperationForm,
+  runOperationQuoted,
+  rowFields,
+  runOperationSetQuoted,
+  showOffer,
+  type OperationEnv,
+} from './operation-run';
 import type { Harness } from './names';
 import {
   answerState,
@@ -174,6 +188,9 @@ import {
  */
 
 export interface RequestToolArgs {
+  /** A routed operation by its id: alone, the input fields of the service a run
+   *  uses and the price, free; with `input`, one run of it. */
+  operation?: string;
   /** The task to route, or the query for an explicitly selected free tool. */
   query?: string;
   /** The turn id from the hook's line. It names the service that line offered;
@@ -288,10 +305,6 @@ export async function runRequestTool(
   args: RequestToolArgs,
   deps: RequestToolDeps,
 ): Promise<RequestToolResult> {
-  // A ROUTING DEPOSIT IS SAID WHERE THE AGENT READS IT: once, in the result of
-  // the call that took it, beside whatever that call answered. A hook leg says
-  // it in its `systemMessage` instead, and a background top-up's is the hook
-  // leg's alone (`toppedUp`), so the person is the one told.
   const routes: DecisionRoute[] = [];
   const { route } = deps;
   const call: RequestToolDeps = {
@@ -305,21 +318,15 @@ export async function runRequestTool(
       ? call
       : {
           ...call,
-          route: (baseUrl) => {
-            const picked = route(baseUrl);
+          route: (...args) => {
+            const picked = route(...args);
             routes.push(picked);
             return picked;
           },
         },
   );
   const terms = routes.length > 0 ? await termsNotice(deps.ctx.dataDir) : null;
-  const deposited = routes.reduce((sum, r) => sum + (r.deposited?.() ?? 0n), 0n);
-  const notices = [terms, deposited > 0n ? depositSentence(deposited) : null].filter(
-    (notice) => notice !== null,
-  );
-  return notices.length > 0
-    ? { ...result, summary: [result.summary, ...notices].join('\n') }
-    : result;
+  return terms !== null ? { ...result, summary: `${result.summary}\n${terms}` } : result;
 }
 
 export interface ApproveToolArgs {
@@ -444,9 +451,19 @@ export async function runApproveTool(
     baseUrl: settings.baseUrl,
     ...(deps.fetchImpl !== undefined ? { fetchImpl: deps.fetchImpl } : {}),
   };
-  const footer = await openLookupFooter(dataDir, call.kind !== 'call' ? { id: call.id } : {});
+  const footer = await openLookupFooter(
+    dataDir,
+    call.kind === 'spec' || call.kind === 'count' || call.kind === 'choices'
+      ? { id: call.id }
+      : (call.kind === 'operation' || call.kind === 'operation_set') && call.offer !== undefined
+        ? { id: call.offer }
+        : {},
+  );
   await footer.routing();
-  const result = await runQuoted(call, slots, call_, footer, reportDeps, settings);
+  const result = await runQuoted(call, slots, call_, footer, reportDeps, settings, {
+    sent: here.settings.wire.status === 'ok' ? here.settings.wire.settings : undefined,
+    improve: here.settings.improve.value,
+  });
   // A SHORT WALLET'S QUOTE STAYS OPEN: funded, the same quote runs on the
   // person's next yes, with no new quote to ask for. Its offers' claims go
   // with it, or the rerun would find each one paid.
@@ -482,11 +499,14 @@ function quoteFor(
   call: QuotedCall,
   slots: readonly PlanSlot[],
 ): { label?: string | undefined; provider: string; priceAtomic: bigint } {
-  const refused = slots.filter(wasShortOfFunds);
+  // A run stopped before it signed anything names its dearest payment, not its fee.
+  const refused = slots.filter((slot) => wasShortOfFunds(slot) && wasSpent(slot));
   const one = (refused.length > 0 ? refused : slots).reduce((dearest, slot) =>
     slot.amountAtomic > dearest.amountAtomic ? slot : dearest,
   );
   const priceAtomic = one.amountAtomic;
+  if (call.kind === 'operation' || call.kind === 'operation_set' || call.kind === 'operation_retry')
+    return { label: call.label, provider: call.label, priceAtomic };
   if (call.kind === 'call')
     return { label: call.call.label, provider: call.call.provider, priceAtomic };
   if (call.kind !== 'choices')
@@ -507,8 +527,15 @@ async function runQuoted(
   footer: LookupFooter,
   reportDeps: ReportDeps,
   settings: ResolvedSettings,
+  env: OperationEnv,
 ): Promise<RequestToolResult> {
   switch (call.kind) {
+    case 'operation':
+      return runOperationQuoted(call, slots, call_, env, footer);
+    case 'operation_set':
+      return runOperationSetQuoted(call, slots, call_, env, footer);
+    case 'operation_retry':
+      return retryOperation(call, slots, call_, footer, reportDeps);
     case 'spec':
       return runSpec(call.id, call.spec, call.input, call_, footer, reportDeps, slots);
     case 'count':
@@ -565,6 +592,7 @@ async function requestTool(
     return settingsFail(UNREADABLE);
   }
   const sent = here.settings.wire.status === 'ok' ? here.settings.wire.settings : undefined;
+  const operationEnv: OperationEnv = { sent, improve: here.settings.improve.value };
   // AN ACCOUNT THE USER NAMED (plan 37): its own tools, never a lookup.
   if (args.source !== undefined) {
     const others = (['query', 'id', 'choice', 'browse', 'count', 'job'] as const).filter(
@@ -608,6 +636,19 @@ async function requestTool(
   // A call naming an offer's id takes it, whatever it asks: that offer was not
   // ignored, so nothing reports it so (`untaken.ts`).
   if (offered !== undefined) await markTaken(deps.ctx.dataDir, offered);
+  // A ROUTED OPERATION: `{operation}` reads it, `{operation, input}` runs it, and
+  // an id that names an offer runs the offer's lead (`operation-run.ts`).
+  const operationTurn = await runOperationForm(args, deps, operationEnv);
+  if (operationTurn === LEGACY_ROUTER) {
+    // A router that predates routed operations: the old read of the same id, which
+    // it answers with a spec to run by its own id. Only a call that named an
+    // operation gets this answer, so the recursion reads a `{tool}` and ends.
+    const legacy: RequestToolArgs = { ...args, tool: args.operation! };
+    delete legacy.operation;
+    delete legacy.input;
+    return requestTool(legacy, deps);
+  }
+  if (operationTurn !== undefined) return operationTurn;
   let id = offered;
   const { input } = args;
   const choice = args.choice !== undefined && args.choice.length > 0 ? args.choice : undefined;
@@ -807,13 +848,17 @@ async function requestTool(
   // ON THE PAID ROUTE the payer pays the routing fee with the stock x402
   // client. A call it cannot pay is answered here at once: nothing was
   // routed, and the agent uses its own tools.
+  // A QUERY'S OFFER IS ASKED FOR FREE, with no payer; a router that predates
+  // routed operations answers `fee_required`, and the same query then goes to the
+  // paid route as it always did (`requestOffer`).
   const fresh =
     args.tool !== undefined
       ? await requestToolSpec(args.tool.trim(), decisionDeps, query)
-      : await requestDecision(
+      : await requestOffer(
           'tool',
           { query, ...(id !== undefined ? { id } : {}) },
           { ...decisionDeps, route: deps.route?.(settings.baseUrl) },
+          (deps.now ?? Date.now)(),
         );
   if (fresh.status === 'skipped') {
     await footer.done('native');
@@ -821,6 +866,12 @@ async function requestTool(
     // the user's to hear once; a busy channel, a slow unlock or a top-up still
     // on its way is not.
     const lasting = unpaidSentence(fresh.why, 'agent', fresh.quotedAtomic);
+    if (fresh.why === TOP_UP_PENDING) {
+      const out = fail('native', TOP_UP_PENDING_SENTENCE, {
+        nextStep: 'Use your own tools for this one.',
+      });
+      return { ...out, envelope: { ...out.envelope, topUpPending: true } };
+    }
     return fail(
       'native',
       fresh.why === DEADLINE_AFTER_PAYMENT_SENT
@@ -841,6 +892,23 @@ async function requestTool(
     });
   }
   const { decision, note, settingsHash } = fresh.decision;
+
+  // AN OFFER OF OPERATIONS, free: kept by its id, so `request({id, input})` runs its
+  // lead operation, and shown with the router's line. An input the router bound
+  // from the query starts the run at once.
+  if (decision.action === 'offer') {
+    await storeOffer(deps.ctx.dataDir, decision, settingsHash);
+    if (decision.bound !== undefined) {
+      return runOperation(
+        { operation: decision.bound.operation, input: decision.bound.input, offer: decision.id },
+        deps,
+        operationEnv,
+        footer,
+      );
+    }
+    await footer.done('offered');
+    return showOffer(decision, note);
+  }
 
   if (args.tool !== undefined) {
     if (
@@ -991,7 +1059,7 @@ async function readToolList(
   if ((args.browse !== undefined && args.tool !== undefined) || others.length > 0) {
     return fail(
       'needs_input',
-      'Browse with request({browse}), inspect with request({tool}), or run a free tool with request({tool, query}).',
+      'Browse with request({browse}), read an operation with request({operation}), run it with request({operation, input}), or run a free tool with request({tool, query}).',
     );
   }
   const words = (args.browse ?? args.tool ?? '').trim().slice(0, 8_000);
@@ -1073,7 +1141,7 @@ const NEON_SUBAGENT = {
 /** Catalog tools can be inspected. Subagents are started on the host. */
 function showRows(rows: readonly BrowseRow[], showNeon: boolean): RequestToolResult {
   const inspectTools =
-    'Inspect a tool for free with request({tool: "<id>"}). ' +
+    'Read an operation for free with request({operation: "<id>"}), and run it with request({operation: "<id>", input}). ' +
     'Run a free tool with request({tool: "<id>", query: "<what to look up>"}).';
   if (rows.length === 0 && !showNeon) {
     return {
@@ -1095,11 +1163,15 @@ function showRows(rows: readonly BrowseRow[], showNeon: boolean): RequestToolRes
     does: flat(row.does),
     price: row.free ? 'free' : flat(row.price),
     kind: flat(row.kind),
+    ...(row.input !== undefined ? { input: row.input } : {}),
   }));
   return {
     isError: false,
     summary: [
-      ...shown.map((row) => `${row.label} (id ${row.id}, ${row.price}, ${row.kind}): ${row.does}`),
+      ...shown.flatMap((row) => [
+        `${row.label} (id ${row.id}, ${row.price}, ${row.kind}): ${row.does}`,
+        ...(row.input !== undefined ? [rowFields(row.input)] : []),
+      ]),
       nextStep,
     ].join('\n'),
     envelope: {
@@ -1257,6 +1329,8 @@ export interface PreparedSpec {
   /** The merged input, masked: what is shown and recorded as sent. */
   sentInput: Record<string, unknown>;
   built: SpecRequest;
+  /** The service of a routed run whose routing fee was paid. */
+  runFeePaid?: boolean;
 }
 
 /**
@@ -1367,6 +1441,7 @@ export async function paySpec(
       sent: JSON.stringify(sentInput),
       agentBuilt: true,
       priceVaries: spec.priceVaries,
+      ...(prepared.runFeePaid === true ? { runFeePaid: true } : {}),
       ...(spec.job !== undefined
         ? { job: { spec: spec.job, offerId: id, take: take?.n ?? 1, input: merged } }
         : {}),
@@ -1460,6 +1535,8 @@ export interface ProviderCall {
   agentBuilt?: boolean;
   /** The spec prices by input, up to `terms.maxAmountAtomic`. */
   priceVaries?: boolean;
+  /** This call is the service of a routed run whose routing fee was paid. */
+  runFeePaid?: boolean;
   /** The spec's promised fields: the result is cut to them, and the whole
    *  body is saved under the offer's id. */
   project?: { id: string; schema: Record<string, unknown> };
@@ -1501,7 +1578,7 @@ const PLAN_STOP = 'planStop';
 /**
  * A PLAN OF ONE, admitted at the price `runPay` is about to sign, before the
  * wallet is opened: the same planner several payments meet, so one call is
- * one rule. Over the limits or outside the allowlist it is
+ * one rule. Over the limits it is
  * stopped, and the stop rides the throw back to {@link payAndDeliver}.
  */
 function admitAlone(
@@ -1762,6 +1839,7 @@ async function payAndDeliver(
       call.agentBuilt === true &&
       leftAtomic === 0n &&
       (detail.status === 400 || detail.status === 422);
+    const sameId = call.runFeePaid === true ? '' : ' with the same id';
     // A PRICE THAT VARIES WITH THE INPUT, quoted over the spec's ceiling for
     // this one: a smaller input is the fix, and a fresh decision would only
     // hand back the same spec.
@@ -1774,10 +1852,18 @@ async function payAndDeliver(
       ceiling !== undefined &&
       /^\d+$/.test(live) &&
       BigInt(live) > BigInt(ceiling);
+    const overPrice = `The live price is higher than the approved $${toMoney(ceiling ?? '0').usd}, so`;
+    const smaller = 'Change the input (a smaller size, a shorter clip, fewer items) and call again';
+    // A run's routing fee was paid before its service was asked for anything.
+    const feeSpent = 'The routing fee of this run was paid, and a new call pays it again.';
     const reason = overCeiling
-      ? `${call.provider} prices this input at $${toMoney(live).usd}, over this spec's $${toMoney(ceiling).usd} ceiling, so nothing was signed. Change the input (a smaller size, a shorter clip, fewer items) and call again with the same id.`
+      ? call.runFeePaid === true
+        ? `${overPrice} the service was not paid. ${feeSpent} ${smaller}.`
+        : `${overPrice} nothing was paid. ${smaller} with the same id.`
       : rejectedInput
-        ? `${call.provider} rejected this input before any payment (HTTP ${String(detail.status)}): see providerError. Fix the input and call again with the same id.`
+        ? call.runFeePaid === true
+          ? `${call.provider} rejected this input, so the service was not paid (HTTP ${String(detail.status)}): see providerError. ${feeSpent} Fix the input and call again.`
+          : `${call.provider} rejected this input before any payment (HTTP ${String(detail.status)}): see providerError. Fix the input and call again with the same id.`
         : cli !== undefined && isLowFundsRefusal(cli)
           ? `${shortOfFunds({ label: call.label, provider: call.provider, priceAtomic: leftAtomic })} ${LOW_FUNDS_TAIL}`
           : cli !== undefined
@@ -1843,10 +1929,11 @@ async function payAndDeliver(
         // A LONG JOB STILL RUNNING: where its result will be, and that this
         // call was paid, so a second one would pay again.
         ...(typeof detail.statusUrl === 'string' ? { statusUrl: detail.statusUrl } : {}),
+        // A run is called again by its operation: it has no id to repeat.
         ...(overCeiling
-          ? { nextStep: 'Change the input and call again with the same id.' }
+          ? { nextStep: `Change the input and call again${sameId}.` }
           : rejectedInput
-            ? { nextStep: 'Fix the input and call again with the same id.' }
+            ? { nextStep: `Fix the input and call again${sameId}.` }
             : typeof detail.statusUrl === 'string'
               ? {
                   nextStep:

@@ -1148,7 +1148,7 @@ describe('runWalletBalance', () => {
     expect(res.humanLines).toEqual([
       '  Balance   $0.00  low',
       '  Limits    $1.00 a call · $5.00 a day',
-      '  Set aside about $0.018 for routing',
+      '  Set aside for routing fees: $0.018',
       '  Spent     about $0.012 on routing',
     ]);
   });
@@ -1173,7 +1173,7 @@ describe('runWalletBalance', () => {
     expect(res.humanLines).toEqual([
       '  Balance   $1.70',
       '  Limits    $1.00 a call · $5.00 a day',
-      '  Set aside about $0.241 for routing',
+      '  Set aside for routing fees: $0.241',
       '  Spent     about $0.009 on routing',
     ]);
   });

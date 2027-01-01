@@ -46,7 +46,6 @@ export async function resolveContextSettings(ctx: CommandContext): Promise<Resol
     policy: {
       maxAutoSpendAtomic: BigInt(s.maxAutoSpend.value),
       sessionBudgetAtomic: s.sessionBudget.value === 'none' ? null : BigInt(s.sessionBudget.value),
-      allowlistCreators: s.allowlistCreators.value,
     },
   };
 }

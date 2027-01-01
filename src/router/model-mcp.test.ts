@@ -1771,7 +1771,7 @@ it.each([
       // The payer's code comes with EverVerb's own words for it and what the person can do.
       if ('payer' in stop)
         expect(answer.payment).toEqual({
-          reason: expect.stringContaining('wallet holds less'),
+          reason: expect.stringContaining('balance is too low'),
           fix: expect.stringContaining('eververb fund'),
         });
       else expect(answer).not.toHaveProperty('payment');

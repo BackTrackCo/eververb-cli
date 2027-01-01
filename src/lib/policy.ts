@@ -14,10 +14,6 @@ export interface SpendPolicy {
   maxAutoSpendAtomic: bigint;
   /** Rolling ceiling on automatic exposure. null = no ceiling; zero blocks positive automatic payments. */
   sessionBudgetAtomic: bigint | null;
-  /** Creators (handle or 0x-address, lowercased) all payments are restricted to.
-   *  Empty = no restriction. A non-empty list is a hard gate: a non-member is
-   *  denied even with `--yes`. */
-  allowlistCreators: string[];
 }
 
 export interface SpendRequest {
@@ -35,7 +31,7 @@ export interface SpendRequest {
 /**
  * `allow`: within policy, proceed silently. `confirm`: an approval is required ,
  * the caller satisfies it with `--yes`, an interactive prompt, or refuses. `deny`:
- * a hard gate blocked it (price cap, allowlist, session budget); NOT satisfiable
+ * a hard gate blocked it (price cap, session budget); NOT satisfiable
  * by `--yes` or a prompt.
  */
 export type SpendDecision = 'allow' | 'confirm' | 'deny';
@@ -50,7 +46,6 @@ export type PolicyReason =
   | 'within_policy'
   | 'duplicate_in_flight'
   | 'price_cap_exceeded'
-  | 'not_allowlisted'
   | 'session_budget_exceeded'
   | 'above_auto_spend'
   | 'confirm_always';
@@ -61,21 +56,7 @@ export interface PolicyEvaluation {
   message: string;
 }
 
-/** Normalize a creator identity for allowlist comparison (case-insensitive; a
- *  word-handle and a 0x address are both single tokens). */
-function normCreator(value: string): string {
-  return value.trim().toLowerCase();
-}
-
-/** Whether `allowlistCreators` lets this creator be paid: any, when it is empty. */
-function allowsCreator(policy: SpendPolicy, creator: string): boolean {
-  return (
-    policy.allowlistCreators.length === 0 ||
-    policy.allowlistCreators.map(normCreator).includes(normCreator(creator))
-  );
-}
-
-/** Hard price/creator checks apply in both modes. Manual payments require consent;
+/** The hard price check applies in both modes. Manual payments require consent;
  * automatic payments must fit both configured ceilings without prompting. */
 export function evaluateSpendPolicy(policy: SpendPolicy, req: SpendRequest): PolicyEvaluation {
   if (req.maxPriceAtomic !== undefined && req.amountAtomic > req.maxPriceAtomic) {
@@ -83,14 +64,6 @@ export function evaluateSpendPolicy(policy: SpendPolicy, req: SpendRequest): Pol
       decision: 'deny',
       reason: 'price_cap_exceeded',
       message: `Price ${req.amountAtomic} exceeds the --max-price cap ${req.maxPriceAtomic}.`,
-    };
-  }
-
-  if (!allowsCreator(policy, req.creator)) {
-    return {
-      decision: 'deny',
-      reason: 'not_allowlisted',
-      message: `Creator "${req.creator}" is not in allowlistCreators.`,
     };
   }
 
@@ -127,9 +100,9 @@ export function evaluateSpendPolicy(policy: SpendPolicy, req: SpendRequest): Pol
 }
 
 /**
- * WHETHER ONE CALL'S PAYMENTS FIT, AS A WHOLE, before any is signed. Every
- * payee meets the allowlist on its own; their TOTAL meets the session budget
- * with what the window already spent, and `maxAutoSpend`, which is the
+ * WHETHER ONE CALL'S PAYMENTS FIT, AS A WHOLE, before any is signed. Their
+ * TOTAL meets the session budget with what the window already spent, and
+ * `maxAutoSpend`, which is the
  * automatic limit for the whole call however many payments it makes. The
  * first refusal is the answer; each payment still meets the gate when it is
  * signed.
@@ -139,14 +112,6 @@ export function evaluatePlan(
   payments: readonly { amountAtomic: bigint; creator: string }[],
   sessionSpentAtomic: bigint,
 ): PolicyEvaluation {
-  const outside = payments.find((payment) => !allowsCreator(policy, payment.creator));
-  if (outside !== undefined) {
-    return {
-      decision: 'deny',
-      reason: 'not_allowlisted',
-      message: `Creator "${outside.creator}" is not in allowlistCreators.`,
-    };
-  }
   if (payments.length === 0) {
     return { decision: 'allow', reason: 'within_policy', message: 'No payment required.' };
   }

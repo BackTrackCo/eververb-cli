@@ -142,7 +142,7 @@ function money(reason: string) {
 
 describe('canPayRouting (section 2.4)', () => {
   it.each<[string, Partial<RoutingFacts>, unknown]>([
-    ['1. a fee refusal is blocked', { feeRefusal: 'not_allowlisted' }, money('not_allowlisted')],
+    ['1. a fee refusal is blocked', { feeRefusal: 'budget_reached' }, money('budget_reached')],
     [
       '1. a fee refusal comes before a sign block',
       { feeRefusal: 'limit_below_deposit', sign: BLOCKED },
@@ -372,7 +372,7 @@ describe('the invariants, over a seeded random sweep', () => {
       }
 
       const routing = canPayRouting({
-        feeRefusal: pick([null, null, null, 'not_allowlisted']),
+        feeRefusal: pick([null, null, null, 'budget_reached']),
         sign,
         creditAtomic: pick(amounts),
         depositRefusal: pick([null, null, null, 'budget_reached']),

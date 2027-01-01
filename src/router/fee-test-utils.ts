@@ -9,7 +9,7 @@ import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 
 import type { SpendPolicy } from '../lib/policy';
 import type { EverVerbSigner } from '../lib/wallet/provider';
 import { createLocalSpendAuthorizer } from '../lib/wallet/spend';
-import { ROUTE_PAID_PATH } from './decision';
+import { ROUTE_PAID_PATH, ROUTER_PATH } from './decision';
 import { CHANNEL_DEPOSIT_ATOMIC, LEGACY_ROUTING_QUOTE_ATOMIC } from './fee';
 import type { RoutingPayerDeps } from './routing-payer';
 
@@ -54,6 +54,45 @@ interface Channel {
 /** The `warm` answer, as a router with the form sends it. */
 export const WARM = { schemaVersion: 1, routerVersion: 'test', warm: true };
 
+/** What the router answered a routing form on its free route before routed tasks. */
+const FEE_REQUIRED = {
+  schemaVersion: 1,
+  routerVersion: 'test',
+  decision: {
+    action: 'native',
+    reason: 'This route no longer routes.',
+    diagnostics: {
+      reasonCode: 'fee_required',
+      stage: 'capability',
+      missing: [],
+      nextAction: 'Update tenjin-cli.',
+    },
+  },
+};
+
+/**
+ * A ROUTER THAT PREDATES ROUTED TASKS, in front of `inner`: its free route
+ * refuses a routing form with `fee_required`, as the live router does, and
+ * everything else is `inner`'s. `seen` gets one entry per refused form, so a
+ * cold first call can be shown to try the free route once, then the paid one.
+ */
+export function legacyFree(inner: typeof fetch, seen: string[] = []): typeof fetch {
+  return (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const request = new Request(input, init);
+    if (new URL(request.url).pathname === ROUTER_PATH) {
+      const form = (await request
+        .clone()
+        .json()
+        .catch(() => ({}))) as Record<string, unknown>;
+      if (form.packet !== undefined || form.query !== undefined || form.refused !== undefined) {
+        seen.push('free');
+        return json(FEE_REQUIRED, 200);
+      }
+    }
+    return inner(input, init);
+  }) as typeof fetch;
+}
+
 export class FakeRouter {
   readonly channels = new Map<string, Channel>();
   deposits = 0;
@@ -73,6 +112,11 @@ export class FakeRouter {
   hold: Promise<void> | null = null;
   /** Called as a paid request starts holding its channel, by `delayMs` or `hold`. */
   onDelayArmed?: () => void;
+  /** Every deposit's settle answers `settlement_pending`, with a transaction
+   *  and no receipt for the call: `landed` has the money on chain at once,
+   *  `in_flight` only after {@link land}. */
+  settlementPending: 'landed' | 'in_flight' | null = null;
+  private readonly inFlight: (() => void)[] = [];
   /** The body a settled paid call answers with. */
   body: unknown = NATIVE;
   /** The wallet the facilitator verifies a deposit against; null checks nothing. */
@@ -159,6 +203,18 @@ export class FakeRouter {
     const refusesWarm = warm && this.opts.warm === false;
     // The fee off (development): the paid route answers with no 402.
     if (url.pathname !== (this.opts.path ?? ROUTE_PAID_PATH) || this.opts.paid === false) {
+      // THE LIVE ROUTER'S FREE ROUTE, as it answered before routed tasks: a
+      // routing form (a hook's packet, a query) is refused `native` with
+      // `fee_required`, and a task client then sends it to the paid route.
+      if (!warm && url.pathname === ROUTER_PATH && this.opts.paid !== false) {
+        const form = (await request
+          .clone()
+          .json()
+          .catch(() => ({}))) as Record<string, unknown>;
+        if (form.packet !== undefined || form.query !== undefined || form.refused !== undefined) {
+          return json(FEE_REQUIRED, 200);
+        }
+      }
       if (refusesWarm) return json({ error: { code: 'bad_request', message: 'warm' } }, 400);
       return json(warm ? WARM : this.body, 200);
     }
@@ -184,6 +240,23 @@ export class FakeRouter {
       if (this.walletAtomic !== null && BigInt(payload.deposit!.amount) > this.walletAtomic) {
         return this.error(url.toString(), this.insufficientError);
       }
+    }
+    if (payload.type === 'deposit' && this.settlementPending !== null) {
+      const land = () => {
+        channel.balance += BigInt(payload.deposit!.amount);
+        this.deposits += 1;
+        this.depositedOn.push(warm ? 'warm' : 'call');
+      };
+      if (this.settlementPending === 'landed') land();
+      else this.inFlight.push(land);
+      return json({}, 402, {
+        'PAYMENT-RESPONSE': encodePaymentResponseHeader({
+          success: false,
+          errorReason: 'settlement_pending',
+          transaction: `0x${'ab'.repeat(32)}`,
+          network: NETWORK,
+        }),
+      });
     }
     // `warm` is answered in code, with no gate, and settles at $0.
     const charge = warm ? 0n : this.charged(matched);
@@ -229,6 +302,11 @@ export class FakeRouter {
       }),
     });
   };
+
+  /** The pending deposits reach the chain. */
+  land(): void {
+    for (const land of this.inFlight.splice(0)) land();
+  }
 
   /** The escrow's `channels(id)`: balance and total claimed. */
   readonly readContract = async (args: { args?: readonly unknown[] }) => {
@@ -334,7 +412,6 @@ export function testSigner(
 export const TEST_POLICY: SpendPolicy = {
   maxAutoSpendAtomic: 250_000n,
   sessionBudgetAtomic: 5_000_000n,
-  allowlistCreators: [],
 };
 
 /**

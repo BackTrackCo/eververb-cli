@@ -2,7 +2,7 @@
 
 EverVerb suggests tools for your task and runs chosen tools through a local `router` MCP server. Your wallet and spending policy stay on your machine. This guide covers normal setup; the [CLI/MCP reference](./router-reference.md) holds detailed contracts.
 
-Your agent can also browse and choose a tool directly. Browsing and inspection are free; selected Context7 docs run without a wallet or payment. Paid tools keep the same spending checks.
+Your agent can also browse and choose an operation directly. Browsing, reading an operation and offers are free, and an operation run pays the routing fee when it is routed and its provider when it runs. Selected Context7 docs run without a wallet or payment. Paid tasks keep the same spending checks, applied once to the fee and the provider's allowed maximum together.
 
 ## Install and activate
 
@@ -35,18 +35,17 @@ Installation and the first task add no optional retention or second-host questio
 
 ## What bounds a payment
 
-| Control             | Default and meaning                                                                                                                                                                     |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sessionBudget`     | $5 automatic spending shared across chats. Resets 24 hours after its window starts, not on a new chat. Zero blocks automatic payments; `none` removes this ceiling.                     |
-| `maxAutoSpend`      | $1.00 by default for one call's total, including multiple takes or comparison options. Any non-negative USD amount with up to 6 decimal places; `0` blocks positive automatic payments. |
-| Wallet balance      | No payment can exceed available funds.                                                                                                                                                  |
-| `allowlistCreators` | Optional restriction on which hosts may be paid. It is separate from harness permission to call a tool.                                                                                 |
+| Control         | Default and meaning                                                                                                                                                                     |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessionBudget` | $5 automatic spending shared across chats. Resets 24 hours after its window starts, not on a new chat. Zero blocks automatic payments; `none` removes this ceiling.                     |
+| `maxAutoSpend`  | $1.00 by default for one call's total, including multiple takes or comparison options. Any non-negative USD amount with up to 6 decimal places; `0` blocks positive automatic payments. |
+| Wallet balance  | No payment can exceed available funds.                                                                                                                                                  |
 
 Ordinary spending defaults apply before any answer. Explicit amount flags replace the named ordinary spending limits. Existing zero, unlimited and custom settings are preserved. Project settings can only tighten routing/context sharing; they cannot change wallet spending limits.
 
 Changing global limits is a normal config write: the CLI does not distinguish a person from an agent. Your host's permissions and filesystem access protect those writes. Authorize limit changes deliberately; the request tool itself cannot raise them.
 
-A routing decision and a provider call are separate charges. Routing fees vary by answer. Routing funds are deposited in bounded amounts and counted toward automatic spending once; fees drawn from that deposit are not counted again. Unused routing funds remain yours. [How a deposit is sized and counted →](./router-reference.md#routing-fee-and-deposit)
+EverVerb charges 5% of the estimated tool cost to route a paid run. Small routing fees come from a prepaid balance. EverVerb moves $0.05 from your wallet to it when it runs low. That money stays yours until a fee uses it, and only the fee counts toward your limits, together with the tool price. A limit of 0 stops the top-up, and the wallet must hold the service maximum before a fee is paid. Where the wallet balance cannot be read and the routing balance covers the fee, the fee is paid and the tool payment can still fail. `eververb refund` returns what is left. [How a deposit is sized →](./router-reference.md#routing-fee-and-deposit)
 
 A call over its automatic allowance pays nothing and returns `needs_approval`. Claude Code offers a host-enforced approval prompt for that exact quote; an approved call is manual spending outside the automatic budget, still bounded by the balance, and does not change your limits. Codex and other hosts without that prompt refuse the call.
 
@@ -93,7 +92,7 @@ Bash(eververb config prefer:*)
 
 Ask your assistant to use your own Apify, fal, Firecrawl or Exa account, or any MCP server by its https address, and it runs `eververb connect <name>`. You approve the sign-in in your browser; where no browser can open, run `eververb connect <name> --paste` in your own terminal and type the key at its hidden prompt. Never paste a key into a chat. EverVerb checks the account's tools for free, keeps the sign-in encrypted on this machine with its key in your OS keychain, and puts the account first for its jobs unless you say `--no-prefer`. No token, key or code reaches EverVerb's server; the router only learns which of the accounts it lists are connected here. [Every command →](./router-reference.md#your-own-accounts)
 
-Your own plan pays for calls on your account: they don't count toward `maxAutoSpend` or the daily budget, which cap your EverVerb balance only. When the account refuses a call (its sign-in expired, or its plan or rate limit ran out), EverVerb stops with the reason and offers its own tool for the job with its price, and nothing is charged until you pick. `eververb config fallback on --source <account>` makes that switch automatic for one account. Routing still costs its small fee from the balance.
+Your own plan pays for calls on your account: they don't count toward `maxAutoSpend` or the daily budget, which cap your EverVerb balance only. When the account refuses a call (its sign-in expired, or its plan or rate limit ran out), EverVerb stops with the reason and offers its own tool for the job with its price, and nothing is charged until you pick. `eververb config fallback on --source <account>` makes that switch automatic for one account. A paid EverVerb run still has its routing fee.
 
 `eververb status` and `eververb usage` only read: your balance from the chain, this machine's files and your settings. These rules let your assistant read them without a prompt each time:
 
@@ -139,4 +138,4 @@ EverVerb runs from its own verified runtime, so changing system Node does not st
 
 `eververb uninstall` removes the applicable project or user integration and keeps the wallet, spend ledger and config. `--all` removes all installations; the shared runtime is removed only when none remain. For npm installations, uninstall EverVerb before `npm uninstall -g eververb`.
 
-`eververb config set router.enabled false` stops EverVerb's offers and their routing fee. Calls your agent makes still work, under the same spend limits. A repository's disabled setting cannot be loosened by a child directory.
+`eververb config set router.enabled false` stops EverVerb's offers. Calls your agent makes still work, under the same spend limits. A repository's disabled setting cannot be loosened by a child directory.

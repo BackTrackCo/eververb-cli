@@ -455,9 +455,9 @@ Examples:
       });
     });
 
-  leaf(WALLET, 'refund', 'get back what a Neon job left in its payment channel')
+  leaf(WALLET, 'refund', 'get back money left in routing and Neon payment channels')
     .description(
-      "Ask again for the money a Neon job left in its payment channel. Each channel is asked from the seller and payee its job was paid under, so a change in the catalog never moves a refund. A job's end already asks once. Where a seller does not answer, this starts the channel's timed withdrawal on chain, which costs a little gas and waits the channel's delay (900 seconds or more) before a second run finishes it.",
+      "Get back the money set aside for routing fees that no fee used, and ask again for the money a Neon job left in its payment channel. Each Neon channel is asked from the seller and payee its job was paid under, so a change in the catalog never moves a refund. A job's end already asks once. Where a seller does not answer, this starts the channel's timed withdrawal on chain, which costs a little gas and waits the channel's delay (900 seconds or more) before a second run finishes it.",
     )
     .action(async function (this: Command) {
       await runCommand('wallet.refund', this, async (ctx) => {
@@ -812,7 +812,7 @@ function registerConfigRules(config: Command, reg: Registration): void {
   targetOptions(addGlobalFlags(config.command('block')), all)
     .summary('never offer something on its own')
     .description(
-      'Never offer what you name on its own: a provider, seller, service, task, category or account. You or your agent can still ask for it by name.',
+      'Never offer what you name on its own: a provider, seller, service, task, category or account. A tool that you or your agent run by name still runs, also when it uses a blocked provider or service, or a blocked seller sells it.',
     )
     .addHelpText(
       'after',

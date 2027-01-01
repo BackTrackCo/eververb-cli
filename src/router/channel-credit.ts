@@ -11,18 +11,31 @@ import { modelChannelDir } from './model-channel';
  *
  * Not hook-safe (it loads the x402 SDK's storage), so `fee.ts` does not carry it.
  */
-async function channels(dir: string): Promise<{ depositedAtomic: bigint; leftAtomic: bigint }[]> {
+async function channels(
+  dir: string,
+): Promise<{ depositedAtomic: bigint; leftAtomic: bigint; refunded: boolean }[]> {
   const storage = new FileClientChannelStorage({ directory: dir });
-  const out: { depositedAtomic: bigint; leftAtomic: bigint }[] = [];
+  const out: { depositedAtomic: bigint; leftAtomic: bigint; refunded: boolean }[] = [];
   for (const name of await readdir(join(dir, 'client')).catch(() => [] as string[])) {
     const id = /^(0x[0-9a-f]{64})\.json$/.exec(name)?.[1];
     const channel = id === undefined ? undefined : await storage.get(id).catch(() => undefined);
     if (channel === undefined) continue;
     const depositedAtomic = BigInt(channel.balance ?? '0');
     const left = depositedAtomic - BigInt(channel.chargedCumulativeAmount ?? '0');
-    out.push({ depositedAtomic, leftAtomic: left > 0n ? left : 0n });
+    // Set by a refund (routing-refund.ts); the next fee moves the charged amount past it.
+    const refundedAt = (channel as { refundedAt?: string }).refundedAt;
+    out.push({
+      depositedAtomic,
+      leftAtomic: left > 0n ? left : 0n,
+      refunded: refundedAt !== undefined && refundedAt === channel.chargedCumulativeAmount,
+    });
   }
   return out;
+}
+
+/** Whether the routing money was refunded and no fee has been paid since. */
+export async function refundedSinceLastFee(dataDir: string, address: string): Promise<boolean> {
+  return (await channels(payerDir(dataDir, address))).some((channel) => channel.refunded);
 }
 
 async function bestCredit(dir: string): Promise<bigint> {

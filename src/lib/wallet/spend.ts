@@ -13,7 +13,9 @@ import {
   type Reservation,
 } from '../spend-ledger';
 import {
+  evaluatePlan,
   evaluateSpendPolicy,
+  type PolicyEvaluation,
   type PolicyReason,
   type SpendDecision,
   type SpendPolicy,
@@ -55,6 +57,13 @@ export interface SpendRequest {
    * reservation TTL is what bounds "same turn". Omit it and nothing changes.
    */
   requestKey?: string;
+  /**
+   * The hold a held plan made for this payment (`holdPlan`). While it is live the payment draws
+   * it: the plan already met both limits, so only `maxPriceAtomic` and the held
+   * amount are checked, and the reservation takes the live amount under the same id. A denial
+   * frees the hold. An expired one gets the whole automatic check.
+   */
+  reservationId?: string;
 }
 
 export interface SpendAuthorization {
@@ -70,8 +79,21 @@ export interface SpendAuthorization {
   reservationId?: string;
 }
 
+/** What holding a whole plan came to. */
+export type PlanHold =
+  /** One reservation id for each payment, in order; none for a payment of 0. */
+  | { ids: (string | undefined)[] }
+  /** Not allowed as a whole: nothing was written. */
+  | { refused: PolicyEvaluation; spentAtomic: bigint };
+
 export interface SpendAuthorizer {
   policyEnforcement: PolicyEnforcement;
+  /**
+   * HOLD A CALL'S WHOLE PLAN IN ONE WRITE, before any of it is paid. The total meets the limits
+   * once, and one automatic reservation for each payment is appended in the same write, so two
+   * calls at one time cannot use the same room. Optional, as `renew` is.
+   */
+  holdPlan?(payments: readonly { amountAtomic: bigint; creator: string }[]): Promise<PlanHold>;
   /** Evaluate a spend against policy + the rolling session ledger, atomically
    *  reserving budget when the spend may proceed. */
   authorize(req: SpendRequest): Promise<SpendAuthorization>;
@@ -127,7 +149,7 @@ export interface LocalSpendAuthorizerDeps {
 
 export function createLocalSpendAuthorizer(
   deps: LocalSpendAuthorizerDeps,
-): SpendAuthorizer & Required<Pick<SpendAuthorizer, 'renew'>> {
+): SpendAuthorizer & Required<Pick<SpendAuthorizer, 'renew' | 'holdPlan'>> {
   const windowMs = deps.windowMs ?? DEFAULT_WINDOW_MS;
   const now = deps.now ?? Date.now;
   const path = spendLedgerPath(deps.dir);
@@ -169,13 +191,39 @@ export function createLocalSpendAuthorizer(
 
   return {
     policyEnforcement: 'client-only',
+    async holdPlan(payments): Promise<PlanHold> {
+      return withLedger(async (ledger, nowMs) => {
+        const spentAtomic = spentOf(ledger);
+        const evaluation = evaluatePlan(deps.policy, payments, spentAtomic);
+        if (evaluation.decision !== 'allow') return { refused: evaluation, spentAtomic };
+        const holds: Reservation[] = [];
+        const ids = payments.map(({ amountAtomic }) => {
+          if (amountAtomic === 0n) return undefined;
+          const id = randomUUID();
+          holds.push({ id, mode: 'automatic', amountAtomic: amountAtomic.toString(), atMs: nowMs });
+          return id;
+        });
+        await persist({ ...ledger, reservations: [...ledger.reservations, ...holds] });
+        return { ids };
+      });
+    },
     async authorize(req: SpendRequest): Promise<SpendAuthorization> {
       return withLedger(async (ledger) => {
         const sessionSpentAtomic = spentOf(ledger);
+        const held =
+          req.reservationId === undefined
+            ? undefined
+            : ledger.reservations.find((r) => r.id === req.reservationId);
+        const others = ledger.reservations.filter((r) => r !== held);
         if (
           req.requestKey !== undefined &&
           ledger.reservations.some((r) => r.requestKey === req.requestKey)
         ) {
+          // A hold not drawn yet has no key: it is this payment's own room, and no payment
+          // will use it. A drawn one belongs to the request in flight, and stays.
+          if (held !== undefined && held.requestKey === undefined) {
+            await persist({ ...ledger, reservations: others });
+          }
           return {
             decision: 'deny',
             reason: 'duplicate_in_flight',
@@ -187,7 +235,16 @@ export function createLocalSpendAuthorizer(
             policyEnforcement: 'client-only',
           };
         }
-        const evaluation = evaluateSpendPolicy(deps.policy, {
+        // THE PLAN ALREADY PASSED THE LIMITS: its hold is the most this payment may be.
+        const policy =
+          held === undefined
+            ? deps.policy
+            : {
+                ...deps.policy,
+                maxAutoSpendAtomic: BigInt(held.amountAtomic),
+                sessionBudgetAtomic: null,
+              };
+        const evaluation = evaluateSpendPolicy(policy, {
           mode: req.mode ?? 'automatic',
           amountAtomic: req.amountAtomic,
           creator: req.creator,
@@ -203,16 +260,17 @@ export function createLocalSpendAuthorizer(
         };
         // Unlimited budgets still reserve to prevent identical in-flight requests.
         if (evaluation.decision === 'deny') {
+          if (held !== undefined) await persist({ ...ledger, reservations: others });
           return base;
         }
         const reservation: Reservation = {
-          id: randomUUID(),
+          id: held?.id ?? randomUUID(),
           mode: req.mode ?? 'automatic',
           amountAtomic: req.amountAtomic.toString(),
           atMs: now(),
           ...(req.requestKey !== undefined ? { requestKey: req.requestKey } : {}),
         };
-        await persist({ ...ledger, reservations: [...ledger.reservations, reservation] });
+        await persist({ ...ledger, reservations: [...others, reservation] });
         return { ...base, reservationId: reservation.id };
       });
     },

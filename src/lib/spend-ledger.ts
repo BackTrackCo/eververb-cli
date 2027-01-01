@@ -133,8 +133,8 @@ export interface SpendSummary {
   windowStartMs: number;
   committedAtomic: string;
   automaticCommittedAtomic?: string;
-  /** The window's transmitted authorizations by key; a routing deposit's is
-   *  `routing-deposit:<id>`. */
+  /** The window's transmitted authorizations by key; a routing fee's is
+   *  `routing-fee:<run>`. */
   exposures?: Exposure[];
   reservations: {
     amountAtomic: string;

@@ -778,7 +778,7 @@ async function quoteTake(
       live !== undefined &&
       /^\d+$/.test(live);
     const reason = overCeiling
-      ? `${spec.provider} prices this input at $${toMoney(live).usd}, over this spec's $${toMoney(spec.maxAmountAtomic).usd} ceiling, so nothing was signed. Change the input and call again with the same id.`
+      ? `The live price is higher than the approved $${toMoney(spec.maxAmountAtomic).usd}, so nothing was paid. Change the input and call again with the same id.`
       : rejectedInput
         ? `${spec.provider} rejected this input before any payment (HTTP ${String(detail.status)}): see providerError. Fix the input and call again with the same id.`
         : cli !== undefined

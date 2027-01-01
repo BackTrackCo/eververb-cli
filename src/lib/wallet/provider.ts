@@ -15,7 +15,7 @@ import type { DurableStore, SigningSource, UnlockReason } from '../wallet-unlock
 export type CredentialSource = 'file' | 'env' | 'keychain' | 'remote';
 
 /**
- * `client-only`: guardrails (spend limits, allowlist) are enforced in this
+ * `client-only`: guardrails (spend limits) are enforced in this
  * process and any local caller can bypass them. `provider`: the signer refuses
  * out-of-policy requests server-side. The `local` provider is `client-only`.
  */

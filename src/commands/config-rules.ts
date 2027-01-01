@@ -54,7 +54,9 @@ import {
   SAVED_PREFIX,
   blockedBy,
   connectedLabels,
+  blockedStillRuns,
   describeBlock,
+  onlyStillRuns,
   describeLimits,
   describeOnly,
   describePrefer,
@@ -711,7 +713,7 @@ function onlyReply(
   return {
     done: global ? `Only ${summary.name}, for every job` : sentence(summary.short),
     said: [
-      `If ${summary.name} can't do ${global ? 'a job' : 'it'}, EverVerb offers nothing for it. You can still ask for any tool by name.`,
+      `If ${summary.name} can't do ${global ? 'a job' : 'it'}, EverVerb offers nothing for it. ${onlyStillRuns(rule.dimension)}`,
     ],
   };
 }
@@ -829,7 +831,8 @@ function blockMeans(
   accounts: readonly string[],
 ): string {
   const BY_NAME = 'You can still ask for one by name.';
-  if (added.length > 1) return `EverVerb won't offer them on its own. ${BY_NAME}`;
+  const parties = blockedStillRuns(added, identities);
+  if (added.length > 1) return `EverVerb won't offer them on its own. ${parties ?? BY_NAME}`;
   const target = added[0]!;
   if (target.kind === 'source' && target.id === BUILT_IN_SOURCE) {
     return accounts.length > 0
@@ -844,8 +847,8 @@ function blockMeans(
     return "EverVerb won't offer it on its own, whoever could do it. You can still ask by name.";
   const tools = target.kind === 'source' ? 0 : servicesNaming(target, identities).length;
   return tools > 1
-    ? `EverVerb won't offer its ${tools} tools on its own. ${BY_NAME}`
-    : "EverVerb won't offer it on its own. You can still ask for it by name.";
+    ? `EverVerb won't offer its ${tools} tools on its own. ${parties}`
+    : `EverVerb won't offer it on its own. ${parties ?? 'You can still ask for it by name.'}`;
 }
 
 /* ----------------------------------------------------------------- unblock */

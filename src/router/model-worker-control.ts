@@ -178,7 +178,7 @@ export function modelCallStop(error: unknown): unknown {
 
 /**
  * WHAT A STOPPED WORKER'S PARENT READS WHEN ITS LAST MODEL CALL WAS REFUSED BEFORE ANYTHING WAS
- * SENT (the person's limits, the allowlist or the channel): that nothing was sent, charged or
+ * SENT (the person's limits or the channel): that nothing was sent, charged or
  * reserved, and the refusal's own words, which carry the amounts. Undefined for any other stop.
  */
 export function unsentCall(error: unknown): string | undefined {
